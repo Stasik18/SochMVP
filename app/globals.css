@@ -623,3 +623,9 @@ button,
 		flex: 0 0 auto;
 	}
 }
+
+.product-actions { width: 58px; }
+.product-delete { display: flex; align-items: center; gap: 8px; }
+.product-delete .btn { min-width: 40px; min-height: 40px; padding: 8px; }
+.product-delete-error { color: #b74e3a; font-size: 11px; }
+.field-hint { color: var(--muted); font-size: 11px; }

@@ -2,10 +2,14 @@ import { AppShell } from '@/components/app-shell'
 import { prisma } from '@/lib/prisma'
 import { categoryLabels, formatQuantity, unitLabels } from '@/lib/format'
 import Link from 'next/link'
+import { getCurrentUser } from '@/lib/auth'
+import { DeleteProductButton } from '@/components/delete-product-button'
 
 export const dynamic = 'force-dynamic'
 
 export default async function StockPage() {
+	const user = await getCurrentUser()
+	const isAdmin = user?.role === 'ADMIN'
 	const products = await prisma.product.findMany({
 		where: { isActive: true },
 		orderBy: [{ category: 'asc' }, { name: 'asc' }],
@@ -82,6 +86,7 @@ export default async function StockPage() {
 										<th>Приход</th>
 										<th>Расход</th>
 										<th>Остаток</th>
+									{isAdmin && <th aria-label="Действия" />}
 									</tr>
 								</thead>
 								<tbody>
@@ -107,12 +112,13 @@ export default async function StockPage() {
 												<td className="qty">
 													{formatQuantity(balance)} {unitLabels[p.unit]}
 												</td>
+												{isAdmin && <td className="product-actions"><DeleteProductButton productId={p.id} productName={p.name} /></td>}
 											</tr>
 										)
 									})}
 									{rows.length === 0 && (
 										<tr>
-											<td colSpan={5} className="empty">
+												<td colSpan={isAdmin ? 6 : 5} className="empty">
 												В этой категории пока нет товаров. Добавь первый товар через форму движения.
 											</td>
 										</tr>

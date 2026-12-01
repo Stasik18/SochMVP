@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
+import { UNKNOWN_BATCH } from "@/lib/format";
 
 const schema = z.object({
   type: z.enum(["INCOME","EXPENSE"]),
@@ -20,7 +21,15 @@ export async function POST(request: Request) {
   const data = parsed.data;
   const product = await prisma.product.findUnique({ where: { id: data.productId } });
   if (!product || !product.isActive) return NextResponse.json({ error: "Товар не найден" }, { status: 404 });
+  const batch = data.batch?.trim() || (data.type === "EXPENSE" ? UNKNOWN_BATCH : null);
   if (data.type === "EXPENSE") {
+    if (batch && batch !== UNKNOWN_BATCH) {
+      const receivedBatch = await prisma.movement.findFirst({
+        where: { productId: data.productId, type: "INCOME", batch },
+        select: { id: true },
+      });
+      if (!receivedBatch) return NextResponse.json({ error: "Выберите партию из списка или укажите неизвестную партию" }, { status: 400 });
+    }
     const aggregate = await prisma.movement.findMany({ where: { productId: data.productId }, select: { type: true, quantity: true } });
     const balance = aggregate.reduce((sum,m) => sum + (m.type === "INCOME" ? Number(m.quantity) : m.type === "EXPENSE" ? -Number(m.quantity) : Number(m.quantity)),0);
     if (Number(data.quantity) > balance) return NextResponse.json({ error: `Недостаточно остатка. Доступно: ${balance.toFixed(3)} ${product.unit === "KG" ? "кг" : "шт."}` }, { status: 409 });
@@ -29,7 +38,7 @@ export async function POST(request: Request) {
     type: data.type,
     productId: data.productId,
     quantity: data.quantity,
-    batch: data.batch || null,
+    batch,
     expiryDate: data.expiryDate ? new Date(`${data.expiryDate}T00:00:00.000Z`) : null,
     comment: data.comment || null,
     userId: user.id

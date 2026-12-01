@@ -10,6 +10,23 @@ async function main() {
 		update: { passwordHash },
 		create: { name: 'Администратор', username: 'admin', passwordHash, role: 'ADMIN' },
 	})
+	const warehouseUsers = [
+		{ name: 'Алексей', username: 'alexey', password: 'Aleksey-Stock-26!Q7m' },
+		{ name: 'Стас', username: 'stas', password: 'Stas-Stock-26!R4p' },
+	]
+	for (const user of warehouseUsers) {
+		const warehousePasswordHash = await bcrypt.hash(user.password, 12)
+		await prisma.user.upsert({
+			where: { username: user.username },
+			update: { passwordHash: warehousePasswordHash, name: user.name, role: 'STOREKEEPER' },
+			create: {
+				name: user.name,
+				username: user.username,
+				passwordHash: warehousePasswordHash,
+				role: 'STOREKEEPER',
+			},
+		})
+	}
 	const samples = [
 		{ name: 'Коробка 5 кг', category: 'PACKAGING' as const, unit: 'PCS' as const },
 		{ name: 'Плёнка', category: 'PACKAGING' as const, unit: 'KG' as const },

@@ -37,6 +37,7 @@ model User {
   passwordHash String
   role         UserRole   @default(STOREKEEPER)
   movements    Movement[]
+  productDeletions ProductDeletion[]
   createdAt    DateTime   @default(now())
 }
 
@@ -48,9 +49,22 @@ model Product {
   isActive    Boolean    @default(true)
   createdAt   DateTime   @default(now())
   movements   Movement[]
+  deletions   ProductDeletion[]
 
   @@unique([name, category])
   @@index([category, isActive])
+}
+
+model ProductDeletion {
+  id        String   @id @default(cuid())
+  productId String
+  userId    String
+  createdAt DateTime @default(now())
+  product   Product  @relation(fields: [productId], references: [id])
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([createdAt])
+  @@index([productId, createdAt])
 }
 
 model Movement {

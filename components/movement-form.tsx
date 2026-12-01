@@ -2,8 +2,9 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { UNKNOWN_BATCH } from "@/lib/format";
 
-type Product = { id: string; name: string; category: "PACKAGING"|"SPICES"|"PRODUCTS"; unit: "KG"|"PCS" };
+type Product = { id: string; name: string; category: "PACKAGING"|"SPICES"|"PRODUCTS"; unit: "KG"|"PCS"; batches: string[] };
 const categories = [{value:"PACKAGING",label:"Упаковка"},{value:"SPICES",label:"Специи"},{value:"PRODUCTS",label:"Продукция"}] as const;
 const units = { KG: "кг", PCS: "шт." };
 
@@ -23,6 +24,18 @@ export default function MovementForm({ products: initialProducts }: { products: 
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const filtered = useMemo(() => products.filter(p => p.category === category),[products,category]);
+  const selectedProduct = products.find(p => p.id === productId);
+
+  function changeType(nextType: "INCOME"|"EXPENSE") {
+    setType(nextType);
+    if (nextType === "EXPENSE") setBatch(UNKNOWN_BATCH);
+    else if (batch === UNKNOWN_BATCH) setBatch("");
+  }
+
+  function changeProduct(nextProductId: string) {
+    setProductId(nextProductId);
+    if (type === "EXPENSE") setBatch(UNKNOWN_BATCH);
+  }
 
   async function createProduct() {
     if (!newName.trim()) return;
@@ -44,14 +57,14 @@ export default function MovementForm({ products: initialProducts }: { products: 
   return <form onSubmit={submit}>
     <div className="notice">Остатки изменяются только после сохранения операции. История движений сохраняется.</div>
     <div className="form-grid">
-      <div className="field"><label>Тип операции</label><select value={type} onChange={e=>setType(e.target.value as "INCOME"|"EXPENSE")}><option value="INCOME">Приход</option><option value="EXPENSE">Расход</option></select></div>
+      <div className="field"><label>Тип операции</label><select value={type} onChange={e=>changeType(e.target.value as "INCOME"|"EXPENSE")}><option value="INCOME">Приход</option><option value="EXPENSE">Расход</option></select></div>
       <div className="field"><label>Категория</label><select value={category} onChange={e=>{setCategory(e.target.value as Product["category"]);setProductId("");if(e.target.value !== "PACKAGING")setNewUnit("KG");}}>{categories.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select></div>
-      <div className="field full"><label>Наименование товара</label><select value={productId} onChange={e=>setProductId(e.target.value)} required><option value="">Выбери товар</option>{filtered.map(p=><option key={p.id} value={p.id}>{p.name} · {units[p.unit]}</option>)}</select>
+      <div className="field full"><label>Наименование товара</label><select value={productId} onChange={e=>changeProduct(e.target.value)} required><option value="">Выбери товар</option>{filtered.map(p=><option key={p.id} value={p.id}>{p.name} · {units[p.unit]}</option>)}</select>
         <button type="button" className="btn secondary" style={{justifySelf:"start"}} onClick={()=>setCreating(v=>!v)}>+ Добавить новый товар</button>
       </div>
       {creating && <><div className="field"><label>Название нового товара</label><input value={newName} onChange={e=>setNewName(e.target.value)} placeholder="Например, Свинина по-деревенски"/></div><div className="field"><label>Единица измерения</label><select value={newUnit} onChange={e=>setNewUnit(e.target.value as "KG"|"PCS")}><option value="KG">кг</option>{category === "PACKAGING" && <option value="PCS">шт.</option>}</select></div><div className="field full"><button type="button" className="btn secondary" disabled={busy || !newName.trim()} onClick={createProduct}>Создать товар</button></div></>}
       <div className="field"><label>Количество ({productId ? units[products.find(p=>p.id===productId)?.unit || "KG"] : "ед."})</label><input type="number" min="0.001" step="0.001" value={quantity} onChange={e=>setQuantity(e.target.value)} placeholder="0.000" required/></div>
-      <div className="field"><label>Партия</label><input value={batch} onChange={e=>setBatch(e.target.value)} placeholder="Номер партии"/></div>
+      <div className="field"><label>Партия</label>{type === "EXPENSE" ? <><select value={batch || UNKNOWN_BATCH} onChange={e=>setBatch(e.target.value)}><option value={UNKNOWN_BATCH}>{UNKNOWN_BATCH}</option>{selectedProduct?.batches.map(value=><option key={value} value={value}>{value}</option>)}</select><span className="field-hint">Выбери партию из приходов по этому товару.</span></> : <input value={batch} onChange={e=>setBatch(e.target.value)} placeholder="Номер партии"/>}</div>
       <div className="field"><label>Срок годности</label><input type="date" value={expiryDate} onChange={e=>setExpiryDate(e.target.value)}/></div>
       <div className="field full"><label>Комментарий</label><textarea value={comment} onChange={e=>setComment(e.target.value)} placeholder="Необязательно"/></div>
     </div>
