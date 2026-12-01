@@ -1,0 +1,38 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { getCurrentUser } from "@/lib/auth";
+
+const schema = z.object({
+  type: z.enum(["INCOME","EXPENSE"]),
+  productId: z.string().min(1),
+  quantity: z.coerce.number().positive().max(100000000),
+  batch: z.string().max(80).optional().nullable(),
+  expiryDate: z.string().optional().nullable(),
+  comment: z.string().max(500).optional().nullable()
+});
+
+export async function POST(request: Request) {
+  const user = await getCurrentUser();
+  if (!user || user.role === "VIEWER") return NextResponse.json({ error: "Нет доступа" }, { status: 403 });
+  const parsed = schema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: "Проверь заполнение формы" }, { status: 400 });
+  const data = parsed.data;
+  const product = await prisma.product.findUnique({ where: { id: data.productId } });
+  if (!product || !product.isActive) return NextResponse.json({ error: "Товар не найден" }, { status: 404 });
+  if (data.type === "EXPENSE") {
+    const aggregate = await prisma.movement.findMany({ where: { productId: data.productId }, select: { type: true, quantity: true } });
+    const balance = aggregate.reduce((sum,m) => sum + (m.type === "INCOME" ? Number(m.quantity) : m.type === "EXPENSE" ? -Number(m.quantity) : Number(m.quantity)),0);
+    if (Number(data.quantity) > balance) return NextResponse.json({ error: `Недостаточно остатка. Доступно: ${balance.toFixed(3)} ${product.unit === "KG" ? "кг" : "шт."}` }, { status: 409 });
+  }
+  const movement = await prisma.movement.create({ data: {
+    type: data.type,
+    productId: data.productId,
+    quantity: data.quantity,
+    batch: data.batch || null,
+    expiryDate: data.expiryDate ? new Date(`${data.expiryDate}T00:00:00.000Z`) : null,
+    comment: data.comment || null,
+    userId: user.id
+  }});
+  return NextResponse.json({ movement });
+}
