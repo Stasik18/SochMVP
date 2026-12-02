@@ -4,6 +4,7 @@ import { categoryLabels, formatQuantity, unitLabels } from '@/lib/format'
 import Link from 'next/link'
 import { getCurrentUser } from '@/lib/auth'
 import { DeleteProductButton } from '@/components/delete-product-button'
+import { CollapsibleStockCategory } from '@/components/collapsible-stock-category'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,7 +16,7 @@ export default async function StockPage() {
 		orderBy: [{ category: 'asc' }, { name: 'asc' }],
 		include: { movements: { select: { type: true, quantity: true } } },
 	})
-	const groups = ['PACKAGING', 'SPICES', 'PRODUCTS'] as const
+	const groups = ['PACKAGING', 'SPICES', 'PRODUCTS', 'RAW_MATERIAL'] as const
 	const totals = products.reduce(
 		(acc, p) => {
 			for (const m of p.movements) {
@@ -64,19 +65,13 @@ export default async function StockPage() {
 			{groups.map((category) => {
 				const rows = products.filter((p) => p.category === category)
 				return (
-					<section className="panel" key={category}>
-						<div className="panel-head">
-							<div>
-								<div className="section-label">
-									<span className="dot" />
-									{categoryLabels[category]}
-								</div>
-								<div className="panel-sub">{rows.length} товарных позиций</div>
-							</div>
-							<Link href="/movement" className="btn secondary">
-								Добавить движение
-							</Link>
-						</div>
+					<CollapsibleStockCategory
+						key={category}
+						category={category}
+						label={categoryLabels[category]}
+						count={rows.length}
+						action={<Link href="/movement" className="btn secondary">Добавить движение</Link>}
+					>
 						<div className="table-wrap">
 							<table>
 								<thead>
@@ -126,7 +121,7 @@ export default async function StockPage() {
 								</tbody>
 							</table>
 						</div>
-					</section>
+					</CollapsibleStockCategory>
 				)
 			})}
 		</AppShell>

@@ -629,3 +629,25 @@ button,
 .product-delete .btn { min-width: 40px; min-height: 40px; padding: 8px; }
 .product-delete-error { color: #b74e3a; font-size: 11px; }
 .field-hint { color: var(--muted); font-size: 11px; }
+.stock-category-toggle {
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.stock-category-toggle > span { display: grid; gap: 4px; }
+.stock-category-chevron {
+	flex: 0 0 auto;
+	color: var(--muted);
+	transform: rotate(-90deg);
+	transition: transform 160ms ease;
+}
+.stock-category-chevron.expanded { transform: rotate(0deg); }
+.stock-category-toggle:focus-visible { outline: 2px solid #64a982; outline-offset: 4px; border-radius: 4px; }

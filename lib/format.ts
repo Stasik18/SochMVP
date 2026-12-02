@@ -1,10 +1,13 @@
+import type { Unit } from "@prisma/client";
+
 export const categoryLabels = {
   PACKAGING: "Упаковка",
   SPICES: "Специи",
-  PRODUCTS: "Продукция"
+  PRODUCTS: "Продукция",
+  RAW_MATERIAL: "Сырьё"
 } as const;
 
-export const unitLabels = { KG: "кг", PCS: "шт." } as const;
+export const unitLabels: Record<Unit, string> = { KG: "кг", PCS: "шт.", ROLL: "рул.", PACK: "упак." };
 export const UNKNOWN_BATCH = "Неизвестная партия";
 
 export function formatQuantity(value: number | string) {

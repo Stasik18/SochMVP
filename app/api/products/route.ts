@@ -5,8 +5,8 @@ import { getCurrentUser } from "@/lib/auth";
 
 const schema = z.object({
   name: z.string().trim().min(1).max(120),
-  category: z.enum(["PACKAGING","SPICES","PRODUCTS"]),
-  unit: z.enum(["KG","PCS"])
+  category: z.enum(["PACKAGING","SPICES","PRODUCTS","RAW_MATERIAL"]),
+  unit: z.enum(["KG","PCS","ROLL","PACK"])
 });
 
 export async function POST(request: Request) {
@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Проверь данные товара" }, { status: 400 });
   if (parsed.data.category !== "PACKAGING" && parsed.data.unit !== "KG") {
-    return NextResponse.json({ error: "Для специй и продукции доступна только единица измерения кг" }, { status: 400 });
+    return NextResponse.json({ error: "Для этой категории доступна только единица измерения кг" }, { status: 400 });
   }
   try {
     const product = await prisma.product.create({ data: parsed.data });
