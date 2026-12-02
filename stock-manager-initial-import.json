@@ -1,0 +1,499 @@
+[
+  {
+    "sourceSku": "RAW-1001",
+    "name": "Полуфабрикат мясной натуральный крупнокусковой безкостный из свиннины \"Лопаточная часть\" охл.",
+    "category": "RAW_MATERIAL",
+    "unit": "KG",
+    "openingQuantity": 0.0
+  },
+  {
+    "sourceSku": "RAW-1002",
+    "name": "Полуфабрикат мясной натуральный крупнокусковой безкостный из свиннины \"Полуфабрикат из свинниной для полендвицы\" охл.",
+    "category": "RAW_MATERIAL",
+    "unit": "KG",
+    "openingQuantity": 0.0
+  },
+  {
+    "sourceSku": "RAW-1003",
+    "name": "Полуфабрикат мясной натуральный крупнокусковой безкостный из свиннины \"Тазобедренная часть свинная\" охл.",
+    "category": "RAW_MATERIAL",
+    "unit": "KG",
+    "openingQuantity": 0.0
+  },
+  {
+    "sourceSku": "RAW-1004",
+    "name": "Полуфабрикат мясной натуральный крупнокусковой мясокостный из свиннины \"Свиннина кулинарная\" охл.",
+    "category": "RAW_MATERIAL",
+    "unit": "KG",
+    "openingQuantity": 0.0
+  },
+  {
+    "sourceSku": "RAW-1005",
+    "name": "Полуфабрикат мясной натуральный крупнокусковой мясокостный из свиннины \"Свиннина фирменная\" охл.",
+    "category": "RAW_MATERIAL",
+    "unit": "KG",
+    "openingQuantity": 0.0
+  },
+  {
+    "sourceSku": "RAW-1006",
+    "name": "Свиннина п/т",
+    "category": "RAW_MATERIAL",
+    "unit": "KG",
+    "openingQuantity": 5035.6
+  },
+  {
+    "sourceSku": "RAW-1007",
+    "name": "Лопатка",
+    "category": "RAW_MATERIAL",
+    "unit": "KG",
+    "openingQuantity": 12999.0
+  },
+  {
+    "sourceSku": "RAW-1008",
+    "name": "окорок",
+    "category": "RAW_MATERIAL",
+    "unit": "KG",
+    "openingQuantity": 5239.8
+  },
+  {
+    "sourceSku": "RAW-1009",
+    "name": "грудинка",
+    "category": "RAW_MATERIAL",
+    "unit": "KG",
+    "openingQuantity": 382.8
+  },
+  {
+    "sourceSku": "RAW-1010",
+    "name": "Язык свинной замороженный",
+    "category": "RAW_MATERIAL",
+    "unit": "KG",
+    "openingQuantity": 16900.0
+  },
+  {
+    "sourceSku": "RAW-1011",
+    "name": "Задняя часть из свеннины",
+    "category": "RAW_MATERIAL",
+    "unit": "KG",
+    "openingQuantity": 1.84
+  },
+  {
+    "sourceSku": "RAW-1012",
+    "name": "Передняя часть из свиннины",
+    "category": "RAW_MATERIAL",
+    "unit": "KG",
+    "openingQuantity": 3.24
+  },
+  {
+    "sourceSku": "PACK-2001",
+    "name": "Пакет ПЭТ/ПЭ-П-СП-62 350*500",
+    "category": "PACKAGING",
+    "unit": "PCS",
+    "openingQuantity": 1100.0
+  },
+  {
+    "sourceSku": "PACK-2002",
+    "name": "Пакет ПЭТ/ПЭ-П-СП-62 380*300",
+    "category": "PACKAGING",
+    "unit": "PCS",
+    "openingQuantity": 1000.0
+  },
+  {
+    "sourceSku": "PACK-2003",
+    "name": "Пакет ПЭТ/ПЭ-П-СП-62 300*400",
+    "category": "PACKAGING",
+    "unit": "PCS",
+    "openingQuantity": 3025.0
+  },
+  {
+    "sourceSku": "PACK-2004",
+    "name": "Пакет ПЭТ/ПЭ-П-СП-62 250*350",
+    "category": "PACKAGING",
+    "unit": "PCS",
+    "openingQuantity": 1600.0
+  },
+  {
+    "sourceSku": "PACK-2005",
+    "name": "Пакет ПЭТ/ПЭ-П-СП-62 350*400",
+    "category": "PACKAGING",
+    "unit": "PCS",
+    "openingQuantity": 900.0
+  },
+  {
+    "sourceSku": "PACK-2006",
+    "name": "Стретч-пленка паллетная",
+    "category": "PACKAGING",
+    "unit": "ROLL",
+    "openingQuantity": 17.0
+  },
+  {
+    "sourceSku": "PACK-2007",
+    "name": "Скотч",
+    "category": "PACKAGING",
+    "unit": "ROLL",
+    "openingQuantity": 10.0
+  },
+  {
+    "sourceSku": "PACK-2008",
+    "name": "Пакет ПЭТ/ПЭ-П-СП-62 400*600",
+    "category": "PACKAGING",
+    "unit": "PCS",
+    "openingQuantity": 1700.0
+  },
+  {
+    "sourceSku": "PACK-2009",
+    "name": "Пакет ПЭТ/ПЭ-П-СП-62 100*140",
+    "category": "PACKAGING",
+    "unit": "PCS",
+    "openingQuantity": 100.0
+  },
+  {
+    "sourceSku": "PACK-2010",
+    "name": "Пакет ПЭТ/ПЭ-П-СП-62 500*600",
+    "category": "PACKAGING",
+    "unit": "PCS",
+    "openingQuantity": 450.0
+  },
+  {
+    "sourceSku": "PACK-2012",
+    "name": "Пакет ПЭТ/ПЭ-П-СП-62 450*600",
+    "category": "PACKAGING",
+    "unit": "PCS",
+    "openingQuantity": 500.0
+  },
+  {
+    "sourceSku": "PACK-2013",
+    "name": "Оболочка колбасная",
+    "category": "PACKAGING",
+    "unit": "PACK",
+    "openingQuantity": 1.0
+  },
+  {
+    "sourceSku": "PACK-2015",
+    "name": "Плёнка полимерная, многослойная, барьерная, ламинированая, пищевая 60*415 410*170",
+    "category": "PACKAGING",
+    "unit": "ROLL",
+    "openingQuantity": 3.0
+  },
+  {
+    "sourceSku": "PACK-2016",
+    "name": "Плёнка полимерная, многослойная, барьерная, ламинированая, пищевая 60*415 440*183",
+    "category": "PACKAGING",
+    "unit": "ROLL",
+    "openingQuantity": 14.0
+  },
+  {
+    "sourceSku": "PACK-2017",
+    "name": "Плёнка полимерная, многослойная, барьерная, ламинированая, пищевая 60*415 300*124",
+    "category": "PACKAGING",
+    "unit": "ROLL",
+    "openingQuantity": 1.0
+  },
+  {
+    "sourceSku": "PACK-2018",
+    "name": "Плёнка полимерная, многослойная, барьерная, ламинированая, пищевая 60*415 360*140",
+    "category": "PACKAGING",
+    "unit": "ROLL",
+    "openingQuantity": 3.0
+  },
+  {
+    "sourceSku": "PACK-2019",
+    "name": "Плёнка полимерная, многослойная, барьерная, ламинированая, пищевая 60*415 420*174",
+    "category": "PACKAGING",
+    "unit": "ROLL",
+    "openingQuantity": 14.0
+  },
+  {
+    "sourceSku": "PACK-2020",
+    "name": "Плёнка полимерная, многослойная, барьерная, ламинированая, пищевая 145*424 261*92",
+    "category": "PACKAGING",
+    "unit": "ROLL",
+    "openingQuantity": 1.0
+  },
+  {
+    "sourceSku": "PACK-2021",
+    "name": "Плёнка полимерная, многослойная, барьерная, ламинированая, пищевая 145*424 440*487",
+    "category": "PACKAGING",
+    "unit": "ROLL",
+    "openingQuantity": 1.0
+  },
+  {
+    "sourceSku": "SPC-3001",
+    "name": "КПД Профимекс Плюс 50СП",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 0.0
+  },
+  {
+    "sourceSku": "SPC-3002",
+    "name": "Смесь пряностей \"Охотничья\"",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 25.2
+  },
+  {
+    "sourceSku": "SPC-3003",
+    "name": "КПД\"Иньекта R-500\"",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 15.0
+  },
+  {
+    "sourceSku": "SPC-3004",
+    "name": "КПД\"Бактицид PF\"",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 28.0
+  },
+  {
+    "sourceSku": "SPC-3005",
+    "name": "КПД\"Иньекта R-55\" B GF",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 20.0
+  },
+  {
+    "sourceSku": "SPC-3006",
+    "name": "Смесь приправ \"с зеленью\"",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 8.0
+  },
+  {
+    "sourceSku": "SPC-3007",
+    "name": "Приправа \"Амброзия соло\"",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 2.0
+  },
+  {
+    "sourceSku": "SPC-3008",
+    "name": "Приправа специй для мяса в пивном соусе",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 2.0
+  },
+  {
+    "sourceSku": "SPC-3009",
+    "name": "Приправа Бабушкин рецепт соло",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 1.0
+  },
+  {
+    "sourceSku": "SPC-3010",
+    "name": "Приправа смесь специй для шашлыка",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 1.0
+  },
+  {
+    "sourceSku": "SPC-3011",
+    "name": "Маринад \"Алабама\"",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 3.0
+  },
+  {
+    "sourceSku": "SPC-3012",
+    "name": "КПД 'ИнгрисМак Белорусский'",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 13.0
+  },
+  {
+    "sourceSku": "SPC-3013",
+    "name": "Маринад \"Аджвари Гриль\"",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 80.0
+  },
+  {
+    "sourceSku": "SPC-3014",
+    "name": "КПД \"Ингри Фреш Макс\"",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 5.0
+  },
+  {
+    "sourceSku": "SPC-3015",
+    "name": "Ароматизатор \"АромаФреш\"",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 19.0
+  },
+  {
+    "sourceSku": "SPC-3016",
+    "name": "КПД \"Маринад для барбекю\"",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 5.0
+  },
+  {
+    "sourceSku": "SPC-3017",
+    "name": "КПД \"ФрешМит Комби\"",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 4.0
+  },
+  {
+    "sourceSku": "SPC-3018",
+    "name": "КПД \"Ингрит Сол-1\"",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 20.0
+  },
+  {
+    "sourceSku": "SPC-3019",
+    "name": "Смесь посолочная нитритная",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 57.0
+  },
+  {
+    "sourceSku": "SPC-3020",
+    "name": "Соль",
+    "category": "SPICES",
+    "unit": "KG",
+    "openingQuantity": 40.0
+  },
+  {
+    "sourceSku": "FIN-4001",
+    "name": "Свиннина для вторых блюд",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 1667.0
+  },
+  {
+    "sourceSku": "FIN-4002",
+    "name": "Цыпленок рубленый",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 1603.0
+  },
+  {
+    "sourceSku": "FIN-4003",
+    "name": "Филей деревенский",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 692.0
+  },
+  {
+    "sourceSku": "FIN-4004",
+    "name": "Свиннина по деревенски",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 3324.0
+  },
+  {
+    "sourceSku": "FIN-4005",
+    "name": "Рулька",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 377.0
+  },
+  {
+    "sourceSku": "FIN-4006",
+    "name": "Набор для бульона",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 609.5
+  },
+  {
+    "sourceSku": "FIN-4007",
+    "name": "Свиннина для поленвиц",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 539.6
+  },
+  {
+    "sourceSku": "FIN-4008",
+    "name": "Котлетка",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 418.0
+  },
+  {
+    "sourceSku": "FIN-4009",
+    "name": "Шкурка",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 133.8
+  },
+  {
+    "sourceSku": "FIN-4010",
+    "name": "Шпик",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 457.0
+  },
+  {
+    "sourceSku": "FIN-4011",
+    "name": "Кость",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 44.2
+  },
+  {
+    "sourceSku": "FIN-4012",
+    "name": "Грудинка \"Деревенская\" зам.",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 669.0
+  },
+  {
+    "sourceSku": "FIN-4013",
+    "name": "Лопатка/Таз",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 694.0
+  },
+  {
+    "sourceSku": "FIN-4014",
+    "name": "Филе куриное",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 500.0
+  },
+  {
+    "sourceSku": "FIN-4015",
+    "name": "Шейка домашняя зам.",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 4116.0
+  },
+  {
+    "sourceSku": "FIN-4016",
+    "name": "Свиннина по ДОМАШНЕМУ зам,",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 2250.0
+  },
+  {
+    "sourceSku": "FIN-4017",
+    "name": "Грудинка по Деревенски засол.",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 923.0
+  },
+  {
+    "sourceSku": "FIN-4018",
+    "name": "\"Лопаточная часть свинная\" зам.",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 1.0
+  },
+  {
+    "sourceSku": "FIN-4019",
+    "name": "Корбанат деревенский",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 0.0
+  },
+  {
+    "sourceSku": "FIN-4020",
+    "name": "Полендвица вяленая",
+    "category": "PRODUCTS",
+    "unit": "KG",
+    "openingQuantity": 174.0
+  }
+]

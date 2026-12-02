@@ -9,7 +9,8 @@
     "lint": "next lint",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:seed": "tsx prisma/seed.ts",
+    "import:initial-stock": "tsx scripts/import-initial-stock.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.0",
