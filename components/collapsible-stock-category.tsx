@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 
 export function CollapsibleStockCategory({
@@ -16,8 +16,28 @@ export function CollapsibleStockCategory({
 	action: React.ReactNode
 	children: React.ReactNode
 }) {
-	const [expanded, setExpanded] = useState(true)
+	const [expanded, setExpanded] = useState(false)
+	const [storageLoaded, setStorageLoaded] = useState(false)
 	const contentId = `stock-category-${category}`
+	const storageKey = `stock-manager.stock-category.${category}`
+
+	useEffect(() => {
+		try {
+			setExpanded(window.localStorage.getItem(storageKey) === 'true')
+		} catch {
+			setExpanded(false)
+		}
+		setStorageLoaded(true)
+	}, [storageKey])
+
+	useEffect(() => {
+		if (!storageLoaded) return
+		try {
+			window.localStorage.setItem(storageKey, String(expanded))
+		} catch {
+			// The open/closed state still works for the current page if storage is unavailable.
+		}
+	}, [expanded, storageLoaded, storageKey])
 
 	return (
 		<section className="panel" key={category}>

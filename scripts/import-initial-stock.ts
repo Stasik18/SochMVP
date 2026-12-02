@@ -177,7 +177,7 @@ async function main() {
 			}
 		}
 		console.log(`Импорт завершён: создано товаров ${plan.filter((item) => item.createProduct).length}, движений ${movementsToCreate.length}.`)
-	}, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 30_000 })
+	}, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 120_000 })
 }
 
 main()

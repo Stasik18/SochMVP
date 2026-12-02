@@ -1,6 +1,6 @@
 import { AppShell } from '@/components/app-shell'
 import { prisma } from '@/lib/prisma'
-import { categoryLabels, formatQuantity, unitLabels } from '@/lib/format'
+import { categoryLabels, formatQuantityWithUnit } from '@/lib/format'
 import Link from 'next/link'
 import { getCurrentUser } from '@/lib/auth'
 import { DeleteProductButton } from '@/components/delete-product-button'
@@ -17,24 +17,12 @@ export default async function StockPage() {
 		include: { movements: { select: { type: true, quantity: true } } },
 	})
 	const groups = ['PACKAGING', 'SPICES', 'PRODUCTS', 'RAW_MATERIAL'] as const
-	const totals = products.reduce(
-		(acc, p) => {
-			for (const m of p.movements) {
-				const q = Number(m.quantity)
-				if (m.type === 'INCOME') acc.income += q
-				else if (m.type === 'EXPENSE') acc.expense += q
-				else acc.adjustment += q
-			}
-			return acc
-		},
-		{ income: 0, expense: 0, adjustment: 0 },
-	)
 	return (
 		<AppShell active="stock">
 			<div className="topbar">
 				<div>
 					<h1>Остатки</h1>
-					<div className="subtitle">Сводная таблица текущих остатков по трём категориям.</div>
+					<div className="subtitle">Сводная таблица текущих остатков по категориям.</div>
 				</div>
 				<div className="actions">
 					<Link className="btn secondary" href="/history">
@@ -45,23 +33,6 @@ export default async function StockPage() {
 					</Link>
 				</div>
 			</div>
-			<div className="cards">
-				<div className="stat">
-					<div className="stat-label">Позиций в учёте</div>
-					<div className="stat-value">{products.length}</div>
-					<div className="stat-note">Активные товары</div>
-				</div>
-				<div className="stat">
-					<div className="stat-label">Всего приходов</div>
-					<div className="stat-value">{formatQuantity(totals.income)} </div>
-					<div className="stat-note">В учётных единицах</div>
-				</div>
-				<div className="stat">
-					<div className="stat-label">Всего расходов</div>
-					<div className="stat-value">{formatQuantity(totals.expense)}</div>
-					<div className="stat-note">В учётных единицах</div>
-				</div>
-			</div>
 			{groups.map((category) => {
 				const rows = products.filter((p) => p.category === category)
 				return (
@@ -70,18 +41,33 @@ export default async function StockPage() {
 						category={category}
 						label={categoryLabels[category]}
 						count={rows.length}
-						action={<Link href="/movement" className="btn secondary">Добавить движение</Link>}
+						action={
+							<Link href="/movement" className="btn secondary">
+								Добавить движение
+							</Link>
+						}
 					>
-						<div className="table-wrap">
-							<table>
+						<div
+							className="table-wrap stock-table-wrap"
+							role="region"
+							aria-label={`${categoryLabels[category]}: товары и остатки`}
+							tabIndex={0}
+						>
+							<table className={`stock-table${isAdmin ? ' with-actions' : ''}`}>
+								<colgroup>
+									<col className="stock-name-column" />
+									<col className="stock-number-column stock-balance-column" />
+									<col className="stock-number-column stock-expense-column" />
+									<col className="stock-number-column stock-income-column" />
+									{isAdmin && <col className="stock-actions-column" />}
+								</colgroup>
 								<thead>
 									<tr>
 										<th>Наименование</th>
-										<th>Ед. изм.</th>
-										<th>Приход</th>
-										<th>Расход</th>
-										<th>Остаток</th>
-									{isAdmin && <th aria-label="Действия" />}
+										<th className="numeric-heading">Остаток</th>
+										<th className="numeric-heading">Расход</th>
+										<th className="numeric-heading">Приход</th>
+										{isAdmin && <th aria-label="Действия" />}
 									</tr>
 								</thead>
 								<tbody>
@@ -98,22 +84,23 @@ export default async function StockPage() {
 										const balance = income - expense + adjustment
 										return (
 											<tr key={p.id}>
-												<td>
-													<strong>{p.name}</strong>
+												<td className="stock-product-name">
+													<strong className="stock-product-title" title={p.name}>{p.name}</strong>
 												</td>
-												<td className="muted">{unitLabels[p.unit]}</td>
-												<td>{formatQuantity(income)}</td>
-												<td>{formatQuantity(expense)}</td>
-												<td className="qty">
-													{formatQuantity(balance)} {unitLabels[p.unit]}
-												</td>
-												{isAdmin && <td className="product-actions"><DeleteProductButton productId={p.id} productName={p.name} /></td>}
+												<td className="qty numeric-cell"><span className="quantity-with-unit">{formatQuantityWithUnit(balance, p.unit)}</span></td>
+												<td className="numeric-cell"><span className="quantity-with-unit">{formatQuantityWithUnit(expense, p.unit)}</span></td>
+												<td className="numeric-cell"><span className="quantity-with-unit">{formatQuantityWithUnit(income, p.unit)}</span></td>
+												{isAdmin && (
+													<td className="product-actions">
+														<DeleteProductButton productId={p.id} productName={p.name} />
+													</td>
+												)}
 											</tr>
 										)
 									})}
 									{rows.length === 0 && (
 										<tr>
-												<td colSpan={isAdmin ? 6 : 5} className="empty">
+											<td colSpan={isAdmin ? 5 : 4} className="empty">
 												В этой категории пока нет товаров. Добавь первый товар через форму движения.
 											</td>
 										</tr>
