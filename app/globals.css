@@ -387,6 +387,13 @@ textarea {
 	font-size: 12px;
 	margin-bottom: 14px;
 }
+.success {
+	color: var(--green);
+	background: var(--green-soft);
+	padding: 10px 12px;
+	border-radius: 9px;
+	font-size: 12px;
+}
 @media (max-width: 900px) {
 	.shell {
 		grid-template-columns: 1fr;
