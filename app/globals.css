@@ -202,6 +202,101 @@ h1 {
 .table-wrap {
 	overflow-x: auto;
 }
+.history-cards {
+	display: none;
+}
+.history-card {
+	min-width: 0;
+	padding: 14px;
+	border-top: 1px solid var(--line);
+	overflow-wrap: normal;
+	word-break: normal;
+}
+.history-card-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.history-card-details {
+	display: grid;
+	gap: 10px;
+	margin: 14px 0 0;
+}
+.history-card-details > div {
+	display: grid;
+	grid-template-columns: 82px minmax(0, 1fr);
+	align-items: start;
+	gap: 10px;
+}
+.history-card-details dt {
+	color: var(--muted);
+	font-size: 12px;
+}
+.history-card-details dd {
+	min-width: 0;
+	margin: 0;
+	font-size: 13px;
+}
+.history-card-details dd strong {
+	font-weight: 800;
+}
+.history-empty {
+	margin: 0;
+	padding: 20px 14px;
+	color: var(--muted);
+	text-align: center;
+}
+.history-panel {
+	container-name: history-panel;
+	container-type: inline-size;
+}
+.history-table-wrap {
+	width: 100%;
+	min-width: 0;
+	overflow-x: clip;
+}
+.history-table {
+	width: 100%;
+	min-width: 0;
+	table-layout: auto;
+}
+.history-table th,
+.history-table td {
+	padding-inline: 8px;
+	overflow-wrap: normal;
+	word-break: normal;
+}
+.history-table th {
+	white-space: normal;
+}
+.history-table td:nth-child(1),
+.history-table td:nth-child(5),
+.history-table td:nth-child(6),
+.history-table td:nth-child(7) {
+	white-space: nowrap;
+}
+.history-table td:nth-child(2) .badge {
+	padding-inline: 6px;
+	font-size: 10px;
+	white-space: nowrap;
+}
+.history-table td:nth-child(3),
+.history-table td:nth-child(4),
+.history-table td:nth-child(6),
+.history-table td:nth-child(8) {
+	overflow-wrap: normal;
+}
+.history-table td strong {
+	white-space: normal;
+	word-break: normal;
+	overflow-wrap: normal;
+}
+.history-card-details > div:nth-child(3) dd,
+.history-table td:nth-child(5) {
+	white-space: nowrap;
+}
 table {
 	width: 100%;
 	border-collapse: collapse;
@@ -737,6 +832,15 @@ button,
 .mobile-menu-button:focus-visible {
 	outline: 2px solid #64a982;
 	outline-offset: 2px;
+}
+
+@container history-panel (max-width: 930px) {
+	.history-table-wrap {
+		display: none;
+	}
+	.history-cards {
+		display: block;
+	}
 }
 
 @media (max-width: 760px) {

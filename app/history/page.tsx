@@ -31,9 +31,9 @@ export default async function HistoryPage() {
 				</div>
 				<a className="btn secondary" href="/api/movements/export">Экспорт CSV</a>
 			</div>
-			<section className="panel">
-				<div className="table-wrap">
-					<table>
+			<section className="panel history-panel">
+				<div className="table-wrap history-table-wrap">
+					<table className="history-table">
 						<thead>
 							<tr><th>Дата</th><th>Операция</th><th>Категория</th><th>Товар</th><th>Количество</th><th>Партия</th><th>Срок годности</th><th>Сотрудник</th></tr>
 						</thead>
@@ -64,6 +64,49 @@ export default async function HistoryPage() {
 							{entries.length === 0 && <tr><td colSpan={8} className="empty">Операций пока нет.</td></tr>}
 						</tbody>
 					</table>
+				</div>
+				<div className="history-cards">
+					{entries.map((entry) => {
+						const isDeletion = entry.kind === 'deletion'
+						const product = entry.item.product
+						const operationLabel = isDeletion
+							? 'Удаление товара'
+							: entry.item.type === 'INCOME'
+								? 'Приход'
+								: entry.item.type === 'EXPENSE'
+									? 'Расход'
+									: 'Корректировка'
+						const quantity = isDeletion
+							? '—'
+							: `${entry.item.type === 'EXPENSE' ? '−' : '+'}${formatQuantity(Number(entry.item.quantity))}\u00a0${unitLabels[product.unit]}`
+						const batch = isDeletion ? '—' : entry.item.batch || '—'
+						const expiryDate = isDeletion
+							? '—'
+							: entry.item.expiryDate
+								? new Intl.DateTimeFormat('ru-RU').format(entry.item.expiryDate)
+								: '—'
+						const employee = entry.item.user.name
+
+						return (
+							<article className="history-card" key={`${entry.kind}-${entry.item.id}`}>
+								<div className="history-card-head">
+									<time className="muted" dateTime={entry.date.toISOString()}>{formatDate(entry.date)}</time>
+									<span className={`badge ${!isDeletion && entry.item.type === 'INCOME' ? 'income' : 'expense'}`}>
+										{operationLabel}
+									</span>
+								</div>
+								<dl className="history-card-details">
+									<div><dt>Категория</dt><dd>{categoryLabels[product.category]}</dd></div>
+									<div><dt>Товар</dt><dd><strong>{product.name}</strong></dd></div>
+									<div><dt>Количество</dt><dd className="qty">{quantity}</dd></div>
+									<div><dt>Партия</dt><dd>{batch}</dd></div>
+									<div><dt>Срок годности</dt><dd>{expiryDate}</dd></div>
+									<div><dt>Сотрудник</dt><dd>{employee}</dd></div>
+								</dl>
+							</article>
+						)
+					})}
+					{entries.length === 0 && <p className="history-empty">Операций пока нет.</p>}
 				</div>
 			</section>
 		</AppShell>
