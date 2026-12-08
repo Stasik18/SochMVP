@@ -1,10 +1,14 @@
 import { AppShell } from '@/components/app-shell'
+import { MovementCommentEditor } from '@/components/movement-comment-editor'
 import { prisma } from '@/lib/prisma'
 import { categoryLabels, DISPLAY_TIME_ZONE, formatDate, formatQuantity, unitLabels } from '@/lib/format'
+import { getCurrentUser } from '@/lib/auth'
 
 export const dynamic = 'force-dynamic'
 
 export default async function HistoryPage() {
+	const user = await getCurrentUser()
+	const isAdmin = user?.role === 'ADMIN'
 	const [movements, deletions] = await Promise.all([
 		prisma.movement.findMany({
 			orderBy: { createdAt: 'desc' },
@@ -35,7 +39,7 @@ export default async function HistoryPage() {
 				<div className="table-wrap history-table-wrap">
 					<table className="history-table">
 						<thead>
-							<tr><th>Дата</th><th>Операция</th><th>Категория</th><th>Товар</th><th>Количество</th><th>Партия</th><th>Срок годности</th><th>Сотрудник</th></tr>
+							<tr><th>Дата</th><th>Операция</th><th>Категория</th><th>Товар</th><th>Количество</th><th>Партия</th><th>Срок годности</th><th>Сотрудник</th><th>Комментарий</th></tr>
 						</thead>
 						<tbody>
 							{entries.map((entry) => entry.kind === 'deletion' ? (
@@ -46,6 +50,7 @@ export default async function HistoryPage() {
 									<td><strong>{entry.item.product.name}</strong></td>
 									<td>—</td><td>—</td><td>—</td>
 									<td>{entry.item.user.name}</td>
+									<td className="history-comment-cell" />
 								</tr>
 							) : (
 								<tr key={`movement-${entry.item.id}`}>
@@ -59,9 +64,12 @@ export default async function HistoryPage() {
 									<td>{entry.item.batch || '—'}</td>
 									<td>{entry.item.expiryDate ? new Intl.DateTimeFormat('ru-RU', { timeZone: DISPLAY_TIME_ZONE }).format(entry.item.expiryDate) : '—'}</td>
 									<td>{entry.item.user.name}</td>
+									<td className="history-comment-cell">
+										<MovementCommentEditor movementId={entry.item.id} comment={entry.item.comment} isAdmin={isAdmin} />
+									</td>
 								</tr>
 							))}
-							{entries.length === 0 && <tr><td colSpan={8} className="empty">Операций пока нет.</td></tr>}
+							{entries.length === 0 && <tr><td colSpan={9} className="empty">Операций пока нет.</td></tr>}
 						</tbody>
 					</table>
 				</div>
@@ -86,6 +94,7 @@ export default async function HistoryPage() {
 								? new Intl.DateTimeFormat('ru-RU', { timeZone: DISPLAY_TIME_ZONE }).format(entry.item.expiryDate)
 								: '—'
 						const employee = entry.item.user.name
+						const comment = entry.kind === 'movement' ? entry.item.comment : null
 
 						return (
 							<article className="history-card" key={`${entry.kind}-${entry.item.id}`}>
@@ -102,6 +111,9 @@ export default async function HistoryPage() {
 									<div><dt>Партия</dt><dd>{batch}</dd></div>
 									<div><dt>Срок годности</dt><dd>{expiryDate}</dd></div>
 									<div><dt>Сотрудник</dt><dd>{employee}</dd></div>
+									{(comment?.trim() || (entry.kind === 'movement' && isAdmin)) && (
+										<div className="history-card-comment"><dt>Комментарий</dt><dd><MovementCommentEditor movementId={entry.kind === 'movement' ? entry.item.id : ''} comment={comment} isAdmin={isAdmin} /></dd></div>
+									)}
 								</dl>
 							</article>
 						)
