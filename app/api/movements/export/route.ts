@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
-import { categoryLabels, unitLabels } from "@/lib/format";
+import { categoryLabels, DISPLAY_TIME_ZONE, unitLabels } from "@/lib/format";
 import { NextResponse } from "next/server";
 
 export async function GET() {
@@ -11,14 +11,14 @@ export async function GET() {
   const lines = [
     ["Дата","Операция","Категория","Товар","Количество","Единица","Партия","Срок годности","Сотрудник","Комментарий"].map(escape).join(";"),
     ...rows.map(m => [
-      m.createdAt.toLocaleString("ru-RU"),
+      m.createdAt.toLocaleString("ru-RU", { timeZone: DISPLAY_TIME_ZONE }),
       m.type === "INCOME" ? "Приход" : m.type === "EXPENSE" ? "Расход" : "Корректировка",
       categoryLabels[m.product.category],
       m.product.name,
       String(Number(m.quantity)).replace(".",","),
       unitLabels[m.product.unit],
       m.batch || "",
-      m.expiryDate ? m.expiryDate.toLocaleDateString("ru-RU") : "",
+      m.expiryDate ? m.expiryDate.toLocaleDateString("ru-RU", { timeZone: DISPLAY_TIME_ZONE }) : "",
       m.user.name,
       m.comment || ""
     ].map(escape).join(";"))

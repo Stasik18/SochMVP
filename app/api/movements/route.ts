@@ -41,7 +41,9 @@ export async function POST(request: Request) {
     batch,
     expiryDate: data.expiryDate ? new Date(`${data.expiryDate}T00:00:00.000Z`) : null,
     comment: data.comment || null,
-    userId: user.id
+    userId: user.id,
+    // Provide the instant explicitly so a timezone-less PostgreSQL default cannot shift it.
+    createdAt: new Date()
   }});
   return NextResponse.json({ movement });
 }

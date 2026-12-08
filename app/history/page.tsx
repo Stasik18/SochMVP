@@ -1,6 +1,6 @@
 import { AppShell } from '@/components/app-shell'
 import { prisma } from '@/lib/prisma'
-import { categoryLabels, formatDate, formatQuantity, unitLabels } from '@/lib/format'
+import { categoryLabels, DISPLAY_TIME_ZONE, formatDate, formatQuantity, unitLabels } from '@/lib/format'
 
 export const dynamic = 'force-dynamic'
 
@@ -57,7 +57,7 @@ export default async function HistoryPage() {
 									<td><strong>{entry.item.product.name}</strong></td>
 									<td className="qty">{entry.item.type === 'EXPENSE' ? '−' : '+'}{formatQuantity(Number(entry.item.quantity))} {unitLabels[entry.item.product.unit]}</td>
 									<td>{entry.item.batch || '—'}</td>
-									<td>{entry.item.expiryDate ? new Intl.DateTimeFormat('ru-RU').format(entry.item.expiryDate) : '—'}</td>
+									<td>{entry.item.expiryDate ? new Intl.DateTimeFormat('ru-RU', { timeZone: DISPLAY_TIME_ZONE }).format(entry.item.expiryDate) : '—'}</td>
 									<td>{entry.item.user.name}</td>
 								</tr>
 							))}
@@ -83,7 +83,7 @@ export default async function HistoryPage() {
 						const expiryDate = isDeletion
 							? '—'
 							: entry.item.expiryDate
-								? new Intl.DateTimeFormat('ru-RU').format(entry.item.expiryDate)
+								? new Intl.DateTimeFormat('ru-RU', { timeZone: DISPLAY_TIME_ZONE }).format(entry.item.expiryDate)
 								: '—'
 						const employee = entry.item.user.name
 

@@ -9,6 +9,7 @@ export const categoryLabels = {
 
 export const unitLabels: Record<Unit, string> = { KG: "кг", PCS: "шт.", ROLL: "рул.", PACK: "упак." };
 export const unitLongLabels: Record<Unit, string> = { KG: "кг", PCS: "шт.", ROLL: "рулон", PACK: "упаковка" };
+export const DISPLAY_TIME_ZONE = "Europe/Minsk";
 export const UNKNOWN_BATCH = "Неизвестная партия";
 const russianPluralRules = new Intl.PluralRules("ru-RU");
 const unitPluralForms = {
@@ -32,5 +33,5 @@ export function formatQuantityWithUnit(value: number | string, unit: Unit) {
 }
 
 export function formatDate(value: Date | string) {
-  return new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" }).format(new Date(value));
+  return new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short", timeZone: DISPLAY_TIME_ZONE }).format(new Date(value));
 }

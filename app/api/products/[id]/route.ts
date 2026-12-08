@@ -15,7 +15,8 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
 
 	// Keep movement history and its foreign keys intact; archived products no longer appear in stock.
 	await prisma.$transaction([
-		prisma.productDeletion.create({ data: { productId: id, userId: user.id } }),
+		// Provide the instant explicitly so the timezone-less PostgreSQL default cannot shift it.
+		prisma.productDeletion.create({ data: { productId: id, userId: user.id, createdAt: new Date() } }),
 		prisma.product.update({ where: { id }, data: { isActive: false } }),
 	])
 	return NextResponse.json({ success: true })
