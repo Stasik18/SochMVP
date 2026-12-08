@@ -252,6 +252,35 @@ h1 {
 	container-name: history-panel;
 	container-type: inline-size;
 }
+.history-filters {
+	display: grid;
+	grid-template-columns: minmax(190px, 2fr) repeat(4, minmax(0, 1fr)) auto;
+	align-items: end;
+	gap: 10px;
+	padding: 16px;
+	border-bottom: 1px solid var(--line);
+}
+.history-filters .field {
+	min-width: 0;
+}
+.history-filters input,
+.history-filters select {
+	min-width: 0;
+	padding: 10px 9px;
+	font-size: 13px;
+}
+.history-reset {
+	min-height: 42px;
+	padding-inline: 12px;
+	white-space: nowrap;
+}
+.history-results-count {
+	padding: 11px 16px;
+	color: var(--muted);
+	font-size: 12px;
+	font-weight: 700;
+	border-bottom: 1px solid var(--line);
+}
 .history-table-wrap {
 	width: 100%;
 	min-width: 0;
@@ -911,6 +940,29 @@ button,
 	}
 	.history-cards {
 		display: block;
+	}
+}
+
+@media (max-width: 1200px) {
+	.history-filters {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+	.history-search-field {
+		grid-column: span 2;
+	}
+	.history-reset {
+		justify-self: start;
+	}
+}
+
+@media (max-width: 560px) {
+	.history-filters {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 12px;
+		padding: 14px;
+	}
+	.history-search-field {
+		grid-column: auto;
 	}
 }
 
