@@ -7,10 +7,14 @@ export function MovementCommentEditor({
 	movementId,
 	comment,
 	isAdmin,
+	isSystemComment = false,
+	readOnly = false,
 }: {
 	movementId: string
 	comment: string | null
 	isAdmin: boolean
+	isSystemComment?: boolean
+	readOnly?: boolean
 }) {
 	const router = useRouter()
 	const [currentComment, setCurrentComment] = useState(comment?.trim() ?? '')
@@ -53,13 +57,13 @@ export function MovementCommentEditor({
 		}
 	}
 
-	if (!editing) {
+	if (readOnly || !editing) {
 		if (!currentComment && !isAdmin) return null
 
 		return (
 			<div className="history-comment">
 				{currentComment && <p className="history-comment-text">{currentComment}</p>}
-				{isAdmin && (
+				{isAdmin && !isSystemComment && !readOnly && (
 					<button className="history-comment-action" type="button" onClick={() => setEditing(true)}>
 						{currentComment ? 'Изменить' : 'Добавить'}
 					</button>

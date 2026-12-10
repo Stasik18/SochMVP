@@ -27,6 +27,18 @@ enum MovementType {
   ADJUSTMENT
 }
 
+enum MovementSource {
+  LEGACY
+  MANUAL
+  INITIAL_IMPORT
+  CORRECTION
+}
+
+enum CorrectionAction {
+  CANCEL
+  CORRECT
+}
+
 enum UserRole {
   ADMIN
   STOREKEEPER
@@ -41,6 +53,7 @@ model User {
   role         UserRole   @default(STOREKEEPER)
   movements    Movement[]
   productDeletions ProductDeletion[]
+  movementCorrectionsAuthored MovementCorrection[]
   createdAt    DateTime   @default(now())
 }
 
@@ -73,6 +86,7 @@ model ProductDeletion {
 model Movement {
   id          String       @id @default(cuid())
   type        MovementType
+  source      MovementSource @default(MANUAL)
   productId   String
   quantity    Decimal      @db.Decimal(12, 3)
   batch       String?
@@ -82,7 +96,28 @@ model Movement {
   product     Product      @relation(fields: [productId], references: [id])
   userId      String
   user        User         @relation(fields: [userId], references: [id])
+  correctionAsOriginal    MovementCorrection? @relation("CorrectionOriginal")
+  correctionAsReversal    MovementCorrection? @relation("CorrectionReversal")
+  correctionAsReplacement MovementCorrection? @relation("CorrectionReplacement")
 
   @@index([createdAt])
   @@index([productId, createdAt])
+}
+
+model MovementCorrection {
+  id                    String          @id @default(cuid())
+  originalMovementId    String          @unique
+  reversalMovementId    String          @unique
+  replacementMovementId String?         @unique
+  action                CorrectionAction
+  reason                String
+  authorId              String
+  createdAt             DateTime        @default(now())
+  originalMovement     Movement        @relation("CorrectionOriginal", fields: [originalMovementId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  reversalMovement     Movement        @relation("CorrectionReversal", fields: [reversalMovementId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  replacementMovement  Movement?       @relation("CorrectionReplacement", fields: [replacementMovementId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  author               User            @relation(fields: [authorId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([createdAt])
+  @@index([authorId, createdAt])
 }

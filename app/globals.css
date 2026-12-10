@@ -322,6 +322,44 @@ h1 {
 	word-break: normal;
 	overflow-wrap: normal;
 }
+.history-operation-badges {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+}
+.history-state-cancelled {
+	background: #f0f3f1;
+	color: #66736b;
+}
+.history-state-correction {
+	background: #fff4df;
+	color: #91651b;
+}
+.history-row-cancelled {
+	background: #fafbfa;
+}
+.history-row-cancelled td:not(:first-child):not(:nth-child(2)) {
+	color: #89928c;
+	text-decoration: line-through;
+}
+.history-row-cancelled .badge,
+.history-row-cancelled button {
+	text-decoration: none;
+}
+.history-row-cancelled .history-operation-badges > .badge:first-child,
+.history-card-cancelled .history-operation-badges > .badge:first-child {
+	opacity: 0.65;
+	text-decoration: line-through;
+}
+.history-card-cancelled .history-card-details > div:not(.history-card-actions) dd {
+	color: #89928c;
+	text-decoration: line-through;
+}
+.history-card-cancelled .history-card-head .badge,
+.history-card-cancelled button {
+	text-decoration: none;
+}
 .history-comment-cell,
 .history-card-comment dd {
 	min-width: 0;
@@ -392,6 +430,94 @@ h1 {
 	margin: 0;
 	color: #b74e3a;
 	font-size: 11px;
+}
+.history-actions-cell {
+	width: 170px;
+	min-width: 150px;
+	vertical-align: top;
+}
+.history-card-actions dd {
+	min-width: 0;
+}
+.movement-cancellation-action {
+	display: flex;
+	align-items: flex-start;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 0;
+}
+.movement-cancellation-action .history-comment-action {
+	min-height: 38px;
+	touch-action: manipulation;
+}
+.history-cancellation-success {
+	flex: 1 0 100%;
+	color: var(--green);
+	font-size: 11px;
+	font-weight: 700;
+}
+.history-cancellation-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 200;
+	display: grid;
+	place-items: center;
+	padding: 14px;
+	background: rgb(23 35 29 / 48%);
+}
+.history-cancellation-dialog {
+	width: min(480px, 100%);
+	max-height: min(90dvh, 760px);
+	overflow: auto;
+	padding: 22px;
+	border: 1px solid var(--line);
+	border-radius: 17px;
+	background: var(--surface);
+	box-shadow: 0 20px 70px rgb(23 35 29 / 20%);
+}
+.history-cancellation-dialog-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 16px;
+}
+.history-cancellation-dialog-head h2 {
+	margin: 0;
+	font-size: 20px;
+	letter-spacing: -0.5px;
+}
+.history-cancellation-dialog-head p {
+	margin: 6px 0 0;
+	color: var(--muted);
+	font-size: 13px;
+	line-height: 1.5;
+}
+.history-cancellation-close {
+	flex: 0 0 40px;
+	width: 40px;
+	height: 40px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: #fff;
+	color: var(--muted);
+	font-size: 25px;
+	line-height: 1;
+	cursor: pointer;
+}
+.history-cancellation-dialog textarea {
+	width: 100%;
+	min-width: 0;
+}
+.history-cancellation-controls {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 16px;
+}
+.history-cancellation-controls .btn {
+	min-height: 42px;
+	touch-action: manipulation;
 }
 .history-card-details > div:nth-child(3) dd,
 .history-table td:nth-child(5) {
@@ -963,6 +1089,15 @@ button,
 	}
 	.history-search-field {
 		grid-column: auto;
+	}
+	.history-cancellation-dialog {
+		padding: 17px;
+	}
+	.history-cancellation-controls {
+		flex-direction: column;
+	}
+	.history-cancellation-controls .btn {
+		width: 100%;
 	}
 }
 

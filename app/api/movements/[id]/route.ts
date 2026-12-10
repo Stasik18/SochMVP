@@ -19,8 +19,21 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 	}
 
 	const { id } = await params
-	const movement = await prisma.movement.findUnique({ where: { id }, select: { id: true } })
+	const movement = await prisma.movement.findUnique({
+		where: { id },
+		select: {
+			id: true,
+			correctionAsReversal: { select: { id: true } },
+			correctionAsOriginal: { select: { action: true } },
+		},
+	})
 	if (!movement) return NextResponse.json({ error: 'Операция не найдена' }, { status: 404 })
+	if (movement.correctionAsReversal) {
+		return NextResponse.json({ error: 'Системный комментарий корректировки нельзя изменить' }, { status: 409 })
+	}
+	if (movement.correctionAsOriginal?.action === 'CANCEL') {
+		return NextResponse.json({ error: 'Комментарий отменённой операции нельзя изменить' }, { status: 409 })
+	}
 
 	const updatedMovement = await prisma.movement.update({
 		where: { id },

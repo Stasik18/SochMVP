@@ -12,7 +12,13 @@ export default async function HistoryPage() {
 		prisma.movement.findMany({
 			orderBy: { createdAt: 'desc' },
 			take: 500,
-			include: { product: true, user: { select: { name: true } } },
+			include: {
+				product: true,
+				user: { select: { name: true } },
+				correctionAsOriginal: { select: { id: true, action: true } },
+				correctionAsReversal: { select: { id: true } },
+				correctionAsReplacement: { select: { id: true } },
+			},
 		}),
 		prisma.productDeletion.findMany({
 			orderBy: { createdAt: 'desc' },
@@ -39,6 +45,11 @@ export default async function HistoryPage() {
 				expiryDate: null,
 				employeeName: entry.item.user.name,
 				comment: null,
+				source: null,
+				hasCancellation: false,
+				isCancelled: false,
+				isCorrectionReversal: false,
+				isCorrectionReplacement: false,
 			}
 		}
 
@@ -55,6 +66,11 @@ export default async function HistoryPage() {
 			expiryDate: entry.item.expiryDate?.toISOString() ?? null,
 			employeeName: entry.item.user.name,
 			comment: entry.item.comment,
+			source: entry.item.source,
+			hasCancellation: Boolean(entry.item.correctionAsOriginal),
+			isCancelled: entry.item.correctionAsOriginal?.action === 'CANCEL',
+			isCorrectionReversal: Boolean(entry.item.correctionAsReversal),
+			isCorrectionReplacement: Boolean(entry.item.correctionAsReplacement),
 		}
 	})
 

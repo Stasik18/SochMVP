@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { lockProductRows } from '../lib/movement-operations'
 
 const prisma = new PrismaClient()
 const openingDate = new Date('2026-12-02T00:00:00.000Z')
@@ -109,6 +110,7 @@ async function main() {
 				select: { id: true, name: true, category: true, unit: true, isActive: true },
 			})
 			: []
+		await lockProductRows(tx, products.map((product) => product.id))
 		const existingByKey = new Map(products.map((product) => [`${product.category}\u0000${product.name}`, product]))
 		const existingIds = products.map((product) => product.id)
 		const existingMovements = existingIds.length
@@ -162,11 +164,13 @@ async function main() {
 					select: { id: true },
 				})
 				productId = product.id
+				if (item.createMovement) await lockProductRows(tx, [productId])
 			}
 			if (item.createMovement && productId && admin) {
 				await tx.movement.create({
 					data: {
 						type: 'INCOME',
+						source: 'INITIAL_IMPORT',
 						productId,
 						quantity: item.row.quantity,
 						comment: openingComment,
@@ -177,7 +181,7 @@ async function main() {
 			}
 		}
 		console.log(`Импорт завершён: создано товаров ${plan.filter((item) => item.createProduct).length}, движений ${movementsToCreate.length}.`)
-	}, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 120_000 })
+	}, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 10_000, timeout: 120_000 })
 }
 
 main()

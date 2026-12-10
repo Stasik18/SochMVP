@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "prisma generate && next build",
+    "test": "node --import tsx tests/*.test.ts",
     "start": "next start",
     "lint": "next lint",
     "db:generate": "prisma generate",
