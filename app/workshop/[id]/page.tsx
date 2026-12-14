@@ -1,0 +1,31 @@
+import { notFound, redirect } from 'next/navigation'
+import { AppShell } from '@/components/app-shell'
+import { WorkshopDayDetail } from '@/components/workshop-day-detail'
+import { getCurrentUser } from '@/lib/auth'
+import { prisma } from '@/lib/prisma'
+import { getWorkshopDay, workshopDayView } from '@/lib/workshop-operations'
+
+export const dynamic = 'force-dynamic'
+
+export default async function WorkshopDayPage({ params }: { params: Promise<{ id: string }> }) {
+	const user = await getCurrentUser()
+	if (!user) redirect('/login')
+	const { id } = await params
+	const dayRecord = await getWorkshopDay(id)
+	if (!dayRecord) notFound()
+	const [products, isAdmin] = await Promise.all([
+		prisma.workshopProduct.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+		Promise.resolve(user.role === 'ADMIN'),
+	])
+	const activeProducts = products.filter((product) => product.isActive || dayRecord.rows.some((row) => row.productId === product.id))
+	return (
+		<AppShell active="workshop">
+			<WorkshopDayDetail
+				initialDay={workshopDayView(dayRecord, user.role !== 'VIEWER')}
+				products={activeProducts.map(({ id: productId, name, isActive }) => ({ id: productId, name, isActive }))}
+				role={user.role}
+				isAdmin={isAdmin}
+			/>
+		</AppShell>
+	)
+}

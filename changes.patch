@@ -1,0 +1,829 @@
+diff --git a/app/globals.css b/app/globals.css
+index cc8586a..e4ea19e 100644
+--- a/app/globals.css
++++ b/app/globals.css
+@@ -1298,3 +1298,658 @@ button,
+ 		transition: none;
+ 	}
+ }
++
++.workshop-create-form {
++	display: grid;
++	grid-template-columns: minmax(200px, 280px) auto minmax(0, 1fr);
++	align-items: end;
++	gap: 12px;
++	margin-bottom: 20px;
++	padding: 16px;
++	border: 1px solid var(--line);
++	border-radius: 14px;
++	background: var(--surface);
++}
++.workshop-card-creation {
++	margin-bottom: 20px;
++}
++.workshop-import-mode,
++.workshop-import-upload,
++.workshop-import-actions,
++.workshop-import-row-head {
++	display: flex;
++	align-items: center;
++	flex-wrap: wrap;
++	gap: 10px;
++}
++.workshop-import-mode {
++	margin-bottom: 10px;
++}
++.workshop-import {
++	display: grid;
++	gap: 14px;
++	padding: 16px;
++	border: 1px solid var(--line);
++	border-radius: 14px;
++	background: var(--surface);
++}
++.workshop-import-upload .field {
++	min-width: min(100%, 320px);
++}
++.workshop-import-notice {
++	margin: 0;
++	color: #526158;
++}
++.workshop-import-date {
++	max-width: 320px;
++}
++.workshop-import-rows {
++	display: grid;
++	gap: 12px;
++}
++.workshop-import-row {
++	min-width: 0;
++	padding: 14px;
++	border: 1px solid var(--line);
++	border-radius: 12px;
++	background: #fff;
++}
++.workshop-import-row-head {
++	justify-content: space-between;
++	margin-bottom: 12px;
++}
++.workshop-import-row-head strong {
++	min-width: 0;
++	overflow-wrap: anywhere;
++}
++.workshop-import-fields {
++	display: grid;
++	grid-template-columns: repeat(3, minmax(0, 1fr));
++	gap: 10px;
++}
++.workshop-import-fields .field {
++	min-width: 0;
++}
++.workshop-import-product {
++	grid-column: span 2;
++}
++.workshop-import-fields input,
++.workshop-import-fields select,
++.workshop-import-upload input {
++	box-sizing: border-box;
++	width: 100%;
++	min-width: 0;
++}
++.workshop-import-field-errors {
++	margin: 10px 0 0;
++	padding-left: 20px;
++	color: #b74e3a;
++	font-size: 13px;
++}
++.workshop-import-field-error {
++	color: #b74e3a;
++}
++.workshop-import-actions {
++	justify-content: space-between;
++}
++.workshop-import input,
++.workshop-import select {
++	min-height: 42px;
++}
++.workshop-error {
++	margin: 8px 0 0;
++	color: #b74e3a;
++	font-size: 13px;
++}
++.workshop-create-form .workshop-error {
++	grid-column: 1 / -1;
++}
++.workshop-days-panel,
++.workshop-products-panel,
++.workshop-table-panel,
++.workshop-audit-panel {
++	margin-bottom: 20px;
++}
++.workshop-day-list,
++.workshop-product-list,
++.workshop-audit-list {
++	display: grid;
++}
++.workshop-day-card {
++	display: flex;
++	align-items: center;
++	justify-content: space-between;
++	gap: 14px;
++	padding: 16px 20px;
++	border-bottom: 1px solid var(--line);
++}
++.workshop-day-card:last-child,
++.workshop-product-item:last-child {
++	border-bottom: 0;
++}
++.workshop-day-card:hover {
++	background: #f9fbf9;
++}
++.workshop-day-card-main,
++.workshop-product-item > div {
++	display: grid;
++	gap: 5px;
++	min-width: 0;
++}
++.workshop-day-card-main > strong {
++	font-size: 16px;
++}
++.workshop-day-card-main > span,
++.workshop-product-item > div > span {
++	color: var(--muted);
++	font-size: 12px;
++}
++.workshop-status {
++	flex: 0 0 auto;
++	padding: 6px 9px;
++	border-radius: 8px;
++	background: #f0f3f1;
++	color: #66736b;
++	font-size: 11px;
++	font-weight: 800;
++}
++.workshop-status-confirmed {
++	background: #eaf5ee;
++	color: #237a4b;
++}
++.workshop-status-review_required {
++	background: #fff7e6;
++	color: #86601b;
++}
++.workshop-status-cancelled {
++	background: #fff0ed;
++	color: #b74e3a;
++}
++.workshop-empty {
++	margin: 0;
++	padding: 25px 20px;
++	color: var(--muted);
++	font-size: 13px;
++}
++.workshop-product-form {
++	display: grid;
++	grid-template-columns: minmax(0, 1fr) auto;
++	align-items: end;
++	gap: 12px;
++	padding: 16px 20px;
++	border-bottom: 1px solid var(--line);
++}
++.workshop-product-item {
++	display: flex;
++	align-items: center;
++	justify-content: space-between;
++	gap: 12px;
++	padding: 13px 20px;
++	border-bottom: 1px solid var(--line);
++}
++.workshop-products-error {
++	padding-inline: 20px;
++}
++.workshop-product-hint {
++	margin: 0;
++	padding: 0 20px 14px;
++	color: var(--muted);
++	font-size: 12px;
++}
++.workshop-detail-topbar {
++	align-items: flex-end;
++}
++.workshop-back-link {
++	color: var(--green);
++	font-size: 12px;
++	font-weight: 800;
++}
++.workshop-detail-actions {
++	display: flex;
++	align-items: center;
++	justify-content: flex-end;
++	flex-wrap: wrap;
++	gap: 8px;
++}
++.workshop-notice {
++	margin-bottom: 18px;
++}
++.workshop-table-wrap {
++	width: 100%;
++	max-width: 100%;
++	overflow-x: auto;
++}
++.workshop-mobile-operations,
++.workshop-mobile-totals {
++	display: none;
++}
++.workshop-table {
++	width: 100%;
++	min-width: 1220px;
++	border-collapse: collapse;
++}
++.workshop-table th,
++.workshop-table td {
++	padding: 10px 9px;
++	border-bottom: 1px solid var(--line);
++	text-align: right;
++	white-space: nowrap;
++	font-size: 12px;
++	font-variant-numeric: tabular-nums;
++}
++.workshop-table th {
++	background: #f5f8f6;
++	color: #526158;
++	font-size: 11px;
++	font-weight: 800;
++}
++.workshop-table th:nth-child(1),
++.workshop-table td:nth-child(1),
++.workshop-table th:nth-child(3),
++.workshop-table td:nth-child(3) {
++	text-align: left;
++}
++.workshop-table th:nth-child(3),
++.workshop-table td:nth-child(3) {
++	min-width: 180px;
++}
++.workshop-table tbody tr:hover {
++	background: #fbfcfb;
++}
++.workshop-table .workshop-product-total td {
++	background: #eaf2f8;
++	font-weight: 800;
++}
++.workshop-table .workshop-grand-total td {
++	background: #e2f0d9;
++	font-weight: 800;
++}
++.workshop-row-actions {
++	display: flex;
++	gap: 5px;
++}
++.workshop-row-actions .btn {
++	padding: 7px 8px;
++	font-size: 11px;
++}
++.workshop-product-actions {
++	display: flex;
++	flex-wrap: wrap;
++	gap: 8px;
++}
++.workshop-product-edit {
++	display: grid;
++	grid-template-columns: minmax(0, 1fr) auto;
++	align-items: end;
++	gap: 10px;
++	width: 100%;
++}
++.workshop-delete-confirm {
++	text-align: left !important;
++	white-space: normal !important;
++}
++.workshop-delete-confirm .field {
++	max-width: 500px;
++	margin-bottom: 10px;
++}
++.workshop-row-form {
++	max-width: none;
++	margin-bottom: 18px;
++}
++.workshop-row-form-head {
++	display: flex;
++	align-items: center;
++	justify-content: space-between;
++	gap: 10px;
++	margin-bottom: 15px;
++}
++.workshop-row-form-head h2 {
++	margin: 0;
++	font-size: 18px;
++}
++.workshop-form-grid {
++	grid-template-columns: repeat(2, minmax(0, 1fr));
++}
++.workshop-cancel-section {
++	margin: 10px 0 22px;
++	padding: 14px 16px;
++	border: 1px solid var(--line);
++	border-radius: 12px;
++	background: var(--surface);
++}
++.workshop-cancel-section summary {
++	color: #b74e3a;
++	font-size: 13px;
++	font-weight: 800;
++	cursor: pointer;
++}
++.workshop-cancel-section form {
++	display: grid;
++	grid-template-columns: minmax(0, 1fr) auto;
++	align-items: end;
++	gap: 12px;
++	margin-top: 14px;
++}
++.workshop-audit-item {
++	padding: 13px 18px;
++	border-bottom: 1px solid var(--line);
++}
++.workshop-audit-item summary {
++	display: flex;
++	justify-content: space-between;
++	gap: 10px;
++	cursor: pointer;
++}
++.workshop-audit-item summary span,
++.workshop-audit-item > p {
++	color: var(--muted);
++	font-size: 12px;
++}
++.workshop-audit-reason {
++	margin: 10px 0 0;
++	white-space: pre-wrap;
++	overflow-wrap: anywhere;
++}
++.workshop-audit-description {
++	display: grid;
++	gap: 6px;
++	margin: 12px 0 0;
++}
++.workshop-audit-description > div {
++	display: grid;
++	grid-template-columns: minmax(150px, 0.4fr) minmax(0, 1fr);
++	gap: 12px;
++}
++.workshop-audit-description dt {
++	color: var(--muted);
++	font-size: 12px;
++}
++.workshop-audit-description dd {
++	min-width: 0;
++	margin: 0;
++	font-size: 13px;
++	font-variant-numeric: tabular-nums;
++	overflow-wrap: anywhere;
++}
++.workshop-delete-card-section {
++	margin: 10px 0 22px;
++	padding: 14px 16px;
++	border: 1px solid #edc5bd;
++	border-radius: 12px;
++	background: var(--surface);
++}
++.workshop-delete-card-section > summary {
++	color: #b74e3a;
++	font-size: 13px;
++	font-weight: 800;
++	cursor: pointer;
++}
++.workshop-delete-card-section > p {
++	max-width: 680px;
++	color: var(--muted);
++	font-size: 13px;
++}
++.workshop-delete-card-section form {
++	display: grid;
++	grid-template-columns: minmax(0, 1fr) auto;
++	align-items: end;
++	gap: 12px;
++}
++.workshop-delete-card-section .field {
++	max-width: 360px;
++}
++.workshop-operation-card,
++.workshop-mobile-total-card {
++	min-width: 0;
++	padding: 14px;
++	border: 1px solid var(--line);
++	border-radius: 12px;
++	background: var(--surface);
++}
++.workshop-operation-card-head {
++	display: grid;
++	gap: 4px;
++	margin-bottom: 12px;
++}
++.workshop-operation-card-head strong {
++	font-size: 14px;
++}
++.workshop-operation-card-head span,
++.workshop-mobile-total-card > strong {
++	font-size: 15px;
++	overflow-wrap: anywhere;
++}
++.workshop-operation-values {
++	display: grid;
++	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++	gap: 10px 12px;
++	margin: 0;
++}
++.workshop-operation-values > div {
++	min-width: 0;
++}
++.workshop-operation-values dt {
++	color: var(--muted);
++	font-size: 11px;
++	line-height: 1.35;
++}
++.workshop-operation-values dd {
++	margin: 3px 0 0;
++	font-size: 13px;
++	font-weight: 750;
++	font-variant-numeric: tabular-nums;
++	white-space: nowrap;
++}
++.workshop-mobile-row-actions {
++	display: flex;
++	flex-wrap: wrap;
++	gap: 8px;
++	margin-top: 12px;
++}
++.workshop-mobile-delete-confirm {
++	margin-top: 12px;
++}
++.workshop-mobile-totals {
++	gap: 10px;
++	margin-top: 14px;
++}
++.workshop-mobile-total-card {
++	display: grid;
++	gap: 12px;
++}
++.workshop-mobile-grand-total {
++	background: #e2f0d9;
++}
++.workshop-mobile-grand-total > span {
++	color: var(--muted);
++	font-size: 12px;
++}
++
++@media (max-width: 760px) {
++	.workshop-create-form,
++	.workshop-product-form,
++	.workshop-cancel-section form {
++		grid-template-columns: minmax(0, 1fr);
++	}
++	.workshop-detail-topbar {
++		align-items: stretch;
++	}
++	.workshop-detail-actions {
++		justify-content: flex-start;
++	}
++	.workshop-day-card,
++	.workshop-product-item {
++		align-items: flex-start;
++		flex-direction: column;
++	}
++	.workshop-row-actions {
++		flex-direction: column;
++	}
++	.workshop-audit-item summary {
++		flex-direction: column;
++	}
++	.workshop-product-edit {
++		grid-template-columns: minmax(0, 1fr);
++	}
++}
++
++@media (max-width: 560px) {
++	.workshop-form-grid {
++		grid-template-columns: minmax(0, 1fr);
++	}
++	.workshop-row-form .form-actions {
++		align-items: stretch;
++		flex-direction: column;
++	}
++}
++
++@media (max-width: 1024px) {
++	.workshop-table-wrap {
++		display: none;
++	}
++	.workshop-mobile-operations,
++	.workshop-mobile-totals {
++		display: grid;
++		gap: 12px;
++	}
++	.workshop-operation-card,
++	.workshop-mobile-total-card {
++		padding: 16px;
++	}
++}
++
++@media (max-width: 767px) {
++	.workshop-main {
++		padding-left: max(14px, env(safe-area-inset-left));
++		padding-right: max(14px, env(safe-area-inset-right));
++		padding-bottom: max(28px, env(safe-area-inset-bottom));
++	}
++	.workshop-mobile-operations,
++	.workshop-mobile-totals {
++		gap: 10px;
++	}
++	.workshop-create-form,
++	.workshop-import-fields {
++		grid-template-columns: minmax(0, 1fr);
++	}
++	.workshop-import-product {
++		grid-column: auto;
++	}
++	.workshop-import-upload,
++	.workshop-import-actions,
++	.workshop-import-mode {
++		align-items: stretch;
++		flex-direction: column;
++	}
++	.workshop-import-upload > *,
++	.workshop-import-actions .btn,
++	.workshop-import-mode .btn,
++	.workshop-import-row-head .btn {
++		width: 100%;
++		min-height: 44px;
++	}
++	.workshop-import input,
++	.workshop-import select {
++		font-size: 16px;
++	}
++	.workshop-product-form,
++	.workshop-cancel-section form,
++	.workshop-delete-card-section form {
++		grid-template-columns: minmax(0, 1fr);
++	}
++	.workshop-create-form,
++	.workshop-product-form {
++		padding: 14px;
++	}
++	.workshop-row-form,
++	.workshop-table-panel,
++	.workshop-audit-panel,
++	.workshop-products-panel,
++	.workshop-days-panel {
++		min-width: 0;
++		max-width: 100%;
++	}
++	.workshop-row-form .field,
++	.workshop-create-form .field,
++	.workshop-product-form .field,
++	.workshop-delete-card-section .field {
++		min-width: 0;
++		width: 100%;
++	}
++	.workshop-row-form input,
++	.workshop-row-form select,
++	.workshop-row-form textarea,
++	.workshop-create-form input,
++	.workshop-product-form input,
++	.workshop-product-form select,
++	.workshop-delete-card-section input {
++		box-sizing: border-box;
++		width: 100%;
++		max-width: 100%;
++		min-height: 44px;
++		font-size: 16px;
++	}
++	.workshop-row-form .form-actions,
++	.workshop-mobile-row-actions,
++	.workshop-mobile-delete-confirm .btn,
++	.workshop-create-form > .btn,
++	.workshop-product-form > .btn,
++	.workshop-delete-card-section form > .btn {
++		min-height: 44px;
++	}
++	.workshop-day-card {
++		align-items: flex-start;
++		flex-direction: column;
++		padding: 14px 16px;
++	}
++	.workshop-day-card-main,
++	.workshop-day-card-main > span {
++		max-width: 100%;
++		overflow-wrap: anywhere;
++	}
++	.workshop-detail-actions,
++	.workshop-product-actions {
++		justify-content: flex-start;
++		max-width: 100%;
++	}
++	.workshop-detail-actions .btn,
++	.workshop-product-actions .btn,
++	.workshop-mobile-row-actions .btn {
++		min-height: 44px;
++	}
++	.workshop-audit-item {
++		min-width: 0;
++		padding: 13px 14px;
++	}
++	.workshop-audit-item summary {
++		min-width: 0;
++		align-items: flex-start;
++	}
++	.workshop-audit-item summary span {
++		overflow-wrap: anywhere;
++	}
++	.workshop-audit-description > div {
++		grid-template-columns: minmax(0, 1fr);
++		gap: 2px;
++	}
++	.workshop-operation-values {
++		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++	}
++	.workshop-operation-values dd {
++		white-space: normal;
++		overflow-wrap: anywhere;
++	}
++	.workshop-delete-card-section {
++		padding: 13px;
++	}
++}
++
++@media (max-width: 380px) {
++	.workshop-operation-card,
++	.workshop-mobile-total-card {
++		padding: 12px;
++	}
++	.workshop-operation-values {
++		grid-template-columns: minmax(0, 1fr);
++	}
++}
+diff --git a/components/app-shell.tsx b/components/app-shell.tsx
+index b8021fe..48c407c 100644
+--- a/components/app-shell.tsx
++++ b/components/app-shell.tsx
+@@ -8,14 +8,14 @@ export async function AppShell({
+ 	active,
+ }: {
+ 	children: React.ReactNode
+-	active: 'stock' | 'movement' | 'history'
++	active: 'stock' | 'movement' | 'history' | 'workshop'
+ }) {
+ 	const user = await getCurrentUser()
+ 	if (!user) redirect('/login')
+ 	return (
+ 		<div className="shell">
+ 			<ResponsiveNavigation active={active} />
+-			<main className="main">
++			<main className={`main${active === 'workshop' ? ' workshop-main' : ''}`}>
+ 				<div className="topbar">
+ 					<div>
+ 						<div className="eyebrow">Складская система</div>
+diff --git a/components/responsive-navigation.tsx b/components/responsive-navigation.tsx
+index df41cf5..25f1130 100644
+--- a/components/responsive-navigation.tsx
++++ b/components/responsive-navigation.tsx
+@@ -3,12 +3,13 @@
+ import Link from 'next/link'
+ import { usePathname } from 'next/navigation'
+ import { useEffect, useRef, useState } from 'react'
+-import { History, LayoutDashboard, Menu, PackagePlus, X } from 'lucide-react'
++import { ClipboardList, History, LayoutDashboard, Menu, PackagePlus, X } from 'lucide-react'
+ 
+ const links = [
+ 	{ href: '/', label: 'Остатки', icon: LayoutDashboard, key: 'stock' },
+ 	{ href: '/movement', label: 'Движение', icon: PackagePlus, key: 'movement' },
+ 	{ href: '/history', label: 'История операций', icon: History, key: 'history' },
++	{ href: '/workshop', label: 'Движение внутри цеха', icon: ClipboardList, key: 'workshop' },
+ ] as const
+ 
+ export function ResponsiveNavigation({ active }: { active: (typeof links)[number]['key'] }) {
+diff --git a/package.json b/package.json
+index a93df92..7e93570 100644
+--- a/package.json
++++ b/package.json
+@@ -5,7 +5,7 @@
+   "scripts": {
+     "dev": "next dev",
+     "build": "prisma generate && next build",
+-    "test": "node --import tsx tests/*.test.ts",
++    "test": "for test_file in tests/*.test.ts; do node --import tsx \"$test_file\" || exit 1; done",
+     "start": "next start",
+     "lint": "next lint",
+     "db:generate": "prisma generate",
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index 7b586ec..e630164 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -45,6 +45,22 @@ enum UserRole {
+   VIEWER
+ }
+ 
++enum WorkshopMovementDayStatus {
++  DRAFT
++  REVIEW_REQUIRED
++  CONFIRMED
++  CANCELLED
++}
++
++enum WorkshopMovementAuditAction {
++  ROW_ADDED
++  ROW_UPDATED
++  ROW_DELETED
++  CONFIRMED
++  CONFIRMED_EDIT
++  CANCELLED
++}
++
+ model User {
+   id           String     @id @default(cuid())
+   name         String
+@@ -54,6 +70,9 @@ model User {
+   movements    Movement[]
+   productDeletions ProductDeletion[]
+   movementCorrectionsAuthored MovementCorrection[]
++  workshopDaysCreated WorkshopMovementDay[] @relation("WorkshopDayCreator")
++  workshopDaysConfirmed WorkshopMovementDay[] @relation("WorkshopDayConfirmer")
++  workshopAudits WorkshopMovementAudit[]
+   createdAt    DateTime   @default(now())
+ }
+ 
+@@ -121,3 +140,75 @@ model MovementCorrection {
+   @@index([createdAt])
+   @@index([authorId, createdAt])
+ }
++
++model WorkshopProduct {
++	id        String                  @id @default(cuid())
++	name      String                  @unique
++	isActive  Boolean                 @default(true)
++	sortOrder Int                     @default(0)
++	createdAt DateTime                @default(now())
++	updatedAt DateTime                @updatedAt
++	rows      WorkshopMovementRow[]
++
++  @@index([isActive, sortOrder, name])
++}
++
++model WorkshopMovementDay {
++  id            String                    @id @default(cuid())
++  date          DateTime                  @unique @db.Date
++  status        WorkshopMovementDayStatus @default(DRAFT)
++  createdById   String
++  confirmedById String?
++  createdAt     DateTime                  @default(now())
++  updatedAt     DateTime                  @updatedAt
++  confirmedAt   DateTime?
++  createdBy     User                      @relation("WorkshopDayCreator", fields: [createdById], references: [id], onDelete: Restrict)
++  confirmedBy   User?                     @relation("WorkshopDayConfirmer", fields: [confirmedById], references: [id], onDelete: Restrict)
++  rows          WorkshopMovementRow[]
++  audits        WorkshopMovementAudit[]
++
++  @@index([status, date])
++  @@index([createdById, createdAt])
++}
++
++model WorkshopMovementRow {
++  id               String                  @id @default(cuid())
++  dayId            String
++  productId        String
++  clientRequestId  String
++  rowNumber        Int
++  inputGross       Decimal?                @db.Decimal(12, 3)
++  tareWeight       Decimal?                @db.Decimal(12, 3)
++  injectorGross    Decimal?                @db.Decimal(12, 3)
++  massageGross     Decimal?                @db.Decimal(12, 3)
++  inputNet         Decimal?                @db.Decimal(12, 3)
++  injectorNet      Decimal?                @db.Decimal(12, 3)
++  massageNet       Decimal?                @db.Decimal(12, 3)
++  createdAt        DateTime                @default(now())
++  updatedAt        DateTime                @updatedAt
++  day              WorkshopMovementDay     @relation(fields: [dayId], references: [id], onDelete: Cascade)
++	product          WorkshopProduct         @relation(fields: [productId], references: [id], onDelete: Restrict)
++
++  @@unique([dayId, rowNumber])
++  @@unique([dayId, clientRequestId])
++  @@index([dayId, productId, rowNumber])
++  @@index([productId])
++}
++
++model WorkshopMovementAudit {
++  id        String                     @id @default(cuid())
++  dayId     String
++  authorId  String
++  clientRequestId String?
++  action    WorkshopMovementAuditAction
++  reason    String?
++  before    Json?
++  after     Json?
++  createdAt DateTime                   @default(now())
++  day       WorkshopMovementDay         @relation(fields: [dayId], references: [id], onDelete: Restrict)
++  author    User                       @relation(fields: [authorId], references: [id], onDelete: Restrict)
++
++  @@index([dayId, createdAt])
++  @@index([authorId, createdAt])
++  @@unique([dayId, clientRequestId])
++}

@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "prisma generate && next build",
-    "test": "node --import tsx tests/*.test.ts",
+    "test": "for test_file in tests/*.test.ts; do node --import tsx \"$test_file\" || exit 1; done",
     "start": "next start",
     "lint": "next lint",
     "db:generate": "prisma generate",

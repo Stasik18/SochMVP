@@ -8,14 +8,14 @@ export async function AppShell({
 	active,
 }: {
 	children: React.ReactNode
-	active: 'stock' | 'movement' | 'history'
+	active: 'stock' | 'movement' | 'history' | 'workshop'
 }) {
 	const user = await getCurrentUser()
 	if (!user) redirect('/login')
 	return (
 		<div className="shell">
 			<ResponsiveNavigation active={active} />
-			<main className="main">
+			<main className={`main${active === 'workshop' ? ' workshop-main' : ''}`}>
 				<div className="topbar">
 					<div>
 						<div className="eyebrow">Складская система</div>

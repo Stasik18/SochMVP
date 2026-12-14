@@ -45,6 +45,22 @@ enum UserRole {
   VIEWER
 }
 
+enum WorkshopMovementDayStatus {
+  DRAFT
+  REVIEW_REQUIRED
+  CONFIRMED
+  CANCELLED
+}
+
+enum WorkshopMovementAuditAction {
+  ROW_ADDED
+  ROW_UPDATED
+  ROW_DELETED
+  CONFIRMED
+  CONFIRMED_EDIT
+  CANCELLED
+}
+
 model User {
   id           String     @id @default(cuid())
   name         String
@@ -54,6 +70,9 @@ model User {
   movements    Movement[]
   productDeletions ProductDeletion[]
   movementCorrectionsAuthored MovementCorrection[]
+  workshopDaysCreated WorkshopMovementDay[] @relation("WorkshopDayCreator")
+  workshopDaysConfirmed WorkshopMovementDay[] @relation("WorkshopDayConfirmer")
+  workshopAudits WorkshopMovementAudit[]
   createdAt    DateTime   @default(now())
 }
 
@@ -120,4 +139,76 @@ model MovementCorrection {
 
   @@index([createdAt])
   @@index([authorId, createdAt])
+}
+
+model WorkshopProduct {
+	id        String                  @id @default(cuid())
+	name      String                  @unique
+	isActive  Boolean                 @default(true)
+	sortOrder Int                     @default(0)
+	createdAt DateTime                @default(now())
+	updatedAt DateTime                @updatedAt
+	rows      WorkshopMovementRow[]
+
+  @@index([isActive, sortOrder, name])
+}
+
+model WorkshopMovementDay {
+  id            String                    @id @default(cuid())
+  date          DateTime                  @unique @db.Date
+  status        WorkshopMovementDayStatus @default(DRAFT)
+  createdById   String
+  confirmedById String?
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
+  confirmedAt   DateTime?
+  createdBy     User                      @relation("WorkshopDayCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  confirmedBy   User?                     @relation("WorkshopDayConfirmer", fields: [confirmedById], references: [id], onDelete: Restrict)
+  rows          WorkshopMovementRow[]
+  audits        WorkshopMovementAudit[]
+
+  @@index([status, date])
+  @@index([createdById, createdAt])
+}
+
+model WorkshopMovementRow {
+  id               String                  @id @default(cuid())
+  dayId            String
+  productId        String
+  clientRequestId  String
+  rowNumber        Int
+  inputGross       Decimal?                @db.Decimal(12, 3)
+  tareWeight       Decimal?                @db.Decimal(12, 3)
+  injectorGross    Decimal?                @db.Decimal(12, 3)
+  massageGross     Decimal?                @db.Decimal(12, 3)
+	inputNet         Decimal                 @db.Decimal(12, 3)
+  injectorNet      Decimal?                @db.Decimal(12, 3)
+  massageNet       Decimal?                @db.Decimal(12, 3)
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  day              WorkshopMovementDay     @relation(fields: [dayId], references: [id], onDelete: Cascade)
+	product          WorkshopProduct         @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([dayId, rowNumber])
+  @@unique([dayId, clientRequestId])
+  @@index([dayId, productId, rowNumber])
+  @@index([productId])
+}
+
+model WorkshopMovementAudit {
+  id        String                     @id @default(cuid())
+  dayId     String
+  authorId  String
+  clientRequestId String?
+  action    WorkshopMovementAuditAction
+  reason    String?
+  before    Json?
+  after     Json?
+  createdAt DateTime                   @default(now())
+  day       WorkshopMovementDay         @relation(fields: [dayId], references: [id], onDelete: Restrict)
+  author    User                       @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([dayId, createdAt])
+  @@index([authorId, createdAt])
+  @@unique([dayId, clientRequestId])
 }

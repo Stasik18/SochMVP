@@ -1,0 +1,561 @@
+'use client'
+
+import Link from 'next/link'
+import { useState, type FormEvent } from 'react'
+import { useRouter } from 'next/navigation'
+import type { UserRole } from '@prisma/client'
+import type { WorkshopDayView } from '@/lib/workshop-operations'
+import { isTongueProductName } from '@/lib/workshop-product-name'
+import { deriveWorkshopCleanWeight } from '@/lib/workshop-import-validation'
+
+type ProductOption = { id: string; name: string; isActive: boolean }
+type DayRow = WorkshopDayView['rows'][number]
+
+const statusLabels = {
+	DRAFT: 'Черновик',
+	REVIEW_REQUIRED: 'Требуется проверка',
+	CONFIRMED: 'Подтверждена',
+	CANCELLED: 'Отменена',
+} as const
+
+const auditLabels: Record<string, string> = {
+	ROW_ADDED: 'Добавлена строка',
+	ROW_UPDATED: 'Изменена строка',
+	ROW_DELETED: 'Удалена строка',
+	CONFIRMED: 'Карточка подтверждена',
+	CONFIRMED_EDIT: 'Изменена подтверждённая карточка',
+	CANCELLED: 'Карточка отменена',
+}
+
+function displayWeight(value: string | null | undefined) {
+	if (value === null || value === undefined) return '—'
+	const numeric = Number(value)
+	return Number.isFinite(numeric)
+		? numeric.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+		: '—'
+}
+
+function displayDate(value: string) {
+	return new Intl.DateTimeFormat('ru-RU', {
+		timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric',
+	}).format(new Date(`${value}T00:00:00.000Z`))
+}
+
+function createClientRequestId() {
+	if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
+	return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
+		const random = Math.floor(Math.random() * 16)
+		return (char === 'x' ? random : (random & 0x3) | 0x8).toString(16)
+	})
+}
+
+type AuditSnapshotRow = {
+	id: string
+	rowNumber: number
+	productName: string
+	inputGross: string | null
+	tareWeight: string | null
+	injectorGross: string | null
+	injectorNet: string | null
+	massageGross: string | null
+	inputNet: string | null
+	massageNet: string | null
+}
+
+function auditRows(snapshot: unknown): AuditSnapshotRow[] {
+	if (!snapshot || typeof snapshot !== 'object' || !('rows' in snapshot) || !Array.isArray(snapshot.rows)) return []
+	return snapshot.rows.filter((row): row is AuditSnapshotRow => Boolean(row && typeof row === 'object' && 'id' in row && 'productName' in row))
+}
+
+function auditFields(row: AuditSnapshotRow) {
+	const inputNet = row.inputNet ?? (row.inputGross === null || row.tareWeight === null ? null : String(Number(row.inputGross) - Number(row.tareWeight)))
+	const injectorNet = row.injectorNet ?? (row.injectorGross === null || row.tareWeight === null ? null : String(Number(row.injectorGross) - Number(row.tareWeight)))
+	const massageNet = row.massageNet ?? (row.massageGross === null || row.tareWeight === null ? null : String(Number(row.massageGross) - Number(row.tareWeight)))
+	return [
+		['Грязный вход', row.inputGross],
+		['Тара', row.tareWeight],
+		['Чистый вход', inputNet],
+		['Грязный вес после инъектора', row.injectorGross],
+		['Чистый вес после инъектора', injectorNet],
+		['Грязный вес после массажёра', row.massageGross],
+		['Чистый вес после массажёра', massageNet],
+	] as const
+}
+
+function auditWeight(value: string | null) {
+	if (value === null) return null
+	const numeric = Number(value)
+	return Number.isFinite(numeric) ? `${numeric.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} кг` : null
+}
+
+function auditDescription(audit: WorkshopDayView['audits'][number]) {
+	const before = auditRows(audit.before)
+	const after = auditRows(audit.after)
+	const beforeById = new Map(before.map((row) => [row.id, row]))
+	const afterById = new Map(after.map((row) => [row.id, row]))
+	const added = after.filter((row) => !beforeById.has(row.id))
+	const removed = before.filter((row) => !afterById.has(row.id))
+	const changed = before.filter((row) => afterById.has(row.id) && JSON.stringify(row) !== JSON.stringify(afterById.get(row.id)))
+	const details: Array<{ label: string; value: string }> = []
+
+	if (audit.action === 'CONFIRMED') return [{ label: 'Событие', value: 'Карточка подтверждена' }]
+	if (audit.action === 'CANCELLED') return [{ label: 'Событие', value: 'Карточка отменена' }]
+	const effectiveAction = audit.action === 'CONFIRMED_EDIT'
+		? added.length ? 'ROW_ADDED' : removed.length ? 'ROW_DELETED' : 'ROW_UPDATED'
+		: audit.action
+	const row = effectiveAction === 'ROW_ADDED' ? added[0] : effectiveAction === 'ROW_DELETED' ? removed[0] : changed[0] ?? added[0] ?? removed[0]
+	if (!row) return [{ label: 'Событие', value: auditLabels[audit.action] ?? 'Изменение карточки' }]
+	if (effectiveAction !== 'ROW_UPDATED') {
+		details.push({ label: 'Продукция', value: row.productName }, { label: 'Номер операции', value: String(row.rowNumber) })
+		for (const [label, value] of auditFields(row)) {
+			const formatted = auditWeight(value)
+			if (formatted) details.push({ label, value: formatted })
+		}
+		return details
+	}
+	const oldRow = beforeById.get(row.id)!
+	if (oldRow.productName !== row.productName) details.push({ label: 'Продукция', value: `${oldRow.productName} → ${row.productName}` })
+	if (oldRow.rowNumber !== row.rowNumber) details.push({ label: 'Номер операции', value: `${oldRow.rowNumber} → ${row.rowNumber}` })
+	const oldFields = new Map(auditFields(oldRow))
+	for (const [label, value] of auditFields(row)) {
+		const previous = oldFields.get(label)
+		if (previous === value) continue
+		const from = auditWeight(previous ?? null)
+		const to = auditWeight(value)
+		if (from && to) details.push({ label, value: `${from} → ${to}` })
+		else if (to) details.push({ label, value: to })
+	}
+	return details.length ? details : [{ label: 'Изменение', value: 'Данные операции обновлены' }]
+}
+
+export function WorkshopDayDetail({
+	initialDay,
+	products,
+	role,
+	isAdmin,
+}: {
+	initialDay: WorkshopDayView
+	products: ProductOption[]
+	role: UserRole
+	isAdmin: boolean
+}) {
+	const router = useRouter()
+	const [day, setDay] = useState(initialDay)
+	const [formTarget, setFormTarget] = useState<'new' | string | null>(null)
+	const [deleteTarget, setDeleteTarget] = useState('')
+	const [deleteReason, setDeleteReason] = useState('')
+	const [cancelReason, setCancelReason] = useState('')
+	const [deleteCardDate, setDeleteCardDate] = useState('')
+	const [busyAction, setBusyAction] = useState('')
+	const [error, setError] = useState('')
+	const canEdit = role !== 'VIEWER' && (day.status === 'DRAFT' || isAdmin)
+	const canConfirm = role !== 'VIEWER' && (day.status === 'DRAFT' || day.status === 'REVIEW_REQUIRED')
+	const canCancel = isAdmin && day.status !== 'CANCELLED'
+	const isRevision = day.status === 'CONFIRMED' || day.status === 'REVIEW_REQUIRED'
+
+	function applyUpdatedDay(nextDay: WorkshopDayView) {
+		setDay(nextDay)
+		setFormTarget(null)
+		setDeleteTarget('')
+		setDeleteReason('')
+		setError('')
+		router.refresh()
+	}
+
+	async function confirmDay() {
+		if (busyAction) return
+		setBusyAction('confirm')
+		setError('')
+		try {
+			const response = await fetch(`/api/workshop-days/${day.id}/confirm`, { method: 'POST' })
+			const data = await response.json().catch(() => null)
+			if (!response.ok) {
+				setError(data?.error ?? 'Не удалось подтвердить карточку')
+				return
+			}
+			applyUpdatedDay(data.day)
+		} catch {
+			setError('Не удалось связаться с сервером')
+		} finally {
+			setBusyAction('')
+		}
+	}
+
+	async function cancelDay(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault()
+		if (busyAction || !cancelReason.trim()) return
+		setBusyAction('cancel')
+		setError('')
+		try {
+			const response = await fetch(`/api/workshop-days/${day.id}/cancel`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ reason: cancelReason }),
+			})
+			const data = await response.json().catch(() => null)
+			if (!response.ok) {
+				setError(data?.error ?? 'Не удалось отменить карточку')
+				return
+			}
+			setCancelReason('')
+			applyUpdatedDay(data.day)
+		} catch {
+			setError('Не удалось связаться с сервером')
+		} finally {
+			setBusyAction('')
+		}
+	}
+
+	async function deleteCard(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault()
+		if (busyAction || deleteCardDate !== day.date) return
+		setBusyAction('delete-card')
+		setError('')
+		try {
+			const response = await fetch(`/api/workshop-days/${day.id}`, {
+				method: 'DELETE',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ confirmationDate: deleteCardDate }),
+			})
+			const data = await response.json().catch(() => null)
+			if (!response.ok) {
+				setError(data?.error ?? 'Не удалось удалить карточку')
+				return
+			}
+			router.push('/workshop')
+			router.refresh()
+		} catch {
+			setError('Не удалось связаться с сервером')
+		} finally {
+			setBusyAction('')
+		}
+	}
+
+	async function deleteRow(rowId: string) {
+		if (busyAction || (isRevision && !deleteReason.trim())) return
+		setBusyAction(`delete-${rowId}`)
+		setError('')
+		try {
+			const response = await fetch(`/api/workshop-days/${day.id}/rows/${rowId}`, {
+				method: 'DELETE',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ reason: deleteReason }),
+			})
+			const data = await response.json().catch(() => null)
+			if (!response.ok) {
+				setError(data?.error ?? 'Не удалось удалить строку')
+				return
+			}
+			applyUpdatedDay(data.day)
+		} catch {
+			setError('Не удалось связаться с сервером')
+		} finally {
+			setBusyAction('')
+		}
+	}
+
+
+	return (
+		<>
+			<div className="topbar workshop-detail-topbar">
+				<div>
+					<Link className="workshop-back-link" href="/workshop">← Все даты</Link>
+					<h1>{displayDate(day.date)}</h1>
+					<div className="subtitle">Создал: {day.createdBy.name}{day.confirmedBy ? ` · Подтвердил: ${day.confirmedBy.name}` : ''}</div>
+				</div>
+				<div className="workshop-detail-actions">
+					<span className={`workshop-status workshop-status-${day.status.toLowerCase()}`}>{statusLabels[day.status]}</span>
+					{canEdit && <button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => setFormTarget('new')}>Добавить операцию</button>}
+					{canConfirm && <button className="btn" type="button" disabled={Boolean(busyAction)} onClick={confirmDay}>{busyAction === 'confirm' ? 'Проверяем…' : 'Подтвердить'}</button>}
+				</div>
+			</div>
+
+			{day.status === 'REVIEW_REQUIRED' && <div className="notice workshop-notice">Карточка изменена после подтверждения. Проверьте строки и подтвердите её повторно.</div>}
+			{day.status === 'CANCELLED' && <div className="notice workshop-notice">Карточка отменена. Данные доступны только для просмотра.</div>}
+			{error && <p className="workshop-error" role="alert">{error}</p>}
+
+			{formTarget && canEdit && (
+				<WorkshopRowForm
+					key={formTarget}
+					dayId={day.id}
+					row={formTarget === 'new' ? null : day.rows.find((row) => row.id === formTarget) ?? null}
+					products={products}
+					reasonRequired={isRevision}
+					busy={Boolean(busyAction)}
+					onCancel={() => setFormTarget(null)}
+						onSaved={formTarget === 'new' ? (nextDay) => { applyUpdatedDay(nextDay); router.push('/workshop'); router.refresh() } : applyUpdatedDay}
+				/>
+			)}
+
+			<section className="panel workshop-table-panel">
+				<div className="panel-head">
+					<h2 className="panel-title">Операции за день · {day.rows.length}</h2>
+				</div>
+				{day.rows.length ? (
+					<div className="table-wrap workshop-table-wrap">
+						<table className="workshop-table">
+							<thead><tr>
+								<th>Дата</th><th>№</th><th>Наименование</th><th>Грязный вход</th><th>Рикша</th>
+								<th>Чистый вход</th><th>Грязный после инъектора</th><th>Чистый после инъектора</th>
+								<th>Грязный после массажёра</th><th>Чистый после массажёра</th><th>Прирост инъектора</th>
+								<th>Убыль массажёра</th><th>Общий прирост</th>{canEdit && <th>Действия</th>}
+							</tr></thead>
+							<tbody>
+								{day.rows.map((row) => <WorkshopDataRow key={row.id} day={day} row={row} canEdit={canEdit} editing={formTarget === row.id} deleting={deleteTarget === row.id} busy={Boolean(busyAction)} onEdit={() => { setDeleteTarget(''); setFormTarget(formTarget === row.id ? null : row.id) }} onDeleteStart={() => { setFormTarget(null); setDeleteTarget(deleteTarget === row.id ? '' : row.id); setDeleteReason('') }} onDelete={() => deleteRow(row.id)} deleteReason={deleteReason} setDeleteReason={setDeleteReason} deleteRequiresReason={isRevision} />)}
+								{day.totals.map((total) => <WorkshopTotalRow key={`total-${total.productId}`} total={total} showActions={canEdit} />)}
+								<tr className="workshop-grand-total">
+									<td colSpan={5}>Всего по всем продуктам · без общего процента</td>
+									<td>{displayWeight(day.overallTotals.inputNet)}</td><td>—</td><td>—</td><td>—</td><td>{displayWeight(day.overallTotals.massageNet)}</td>
+									<td>—</td><td>—</td><td>—</td>{canEdit && <td />}
+								</tr>
+							</tbody>
+						</table>
+					</div>
+				) : <p className="workshop-empty">В карточке пока нет операций.</p>}
+					{day.rows.length > 0 && <div className="workshop-mobile-operations">
+						{day.rows.map((row) => <article className="workshop-operation-card" key={`mobile-${row.id}`}>
+							<div className="workshop-operation-card-head"><strong>Операция №{row.rowNumber}</strong><span>{row.productName}</span></div>
+							<dl className="workshop-operation-values">
+								<WorkshopMetric label="Грязный вход" value={row.inputGross} />
+								<WorkshopMetric label="Рикша" value={row.tareWeight} />
+								<WorkshopMetric label="Чистый вход" value={row.calculated.inputNet} />
+								{!isTongueProductName(row.productName) && <>
+									<WorkshopMetric label="Грязный вес после инъектора" value={row.injectorGross} />
+									<WorkshopMetric label="Чистый вес после инъектора" value={row.calculated.injectorNet} />
+								</>}
+								<WorkshopMetric label="Грязный вес после массажёра" value={row.massageGross} />
+								<WorkshopMetric label="Чистый вес после массажёра" value={row.calculated.massageNet} />
+								<WorkshopMetric label="Прирост после инъектора" value={row.calculated.injectorGrowthPercent} suffix="%" />
+								<WorkshopMetric label="Убыль после массажёра" value={row.calculated.massageLossPercent} suffix="%" />
+								<WorkshopMetric label="Общий прирост" value={row.calculated.totalGrowthPercent} suffix="%" />
+							</dl>
+							{canEdit && <div className="workshop-mobile-row-actions">
+								<button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => { setDeleteTarget(''); setFormTarget(formTarget === row.id ? null : row.id) }}>{formTarget === row.id ? 'Закрыть' : 'Изменить'}</button>
+								<button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => { setFormTarget(null); setDeleteTarget(deleteTarget === row.id ? '' : row.id); setDeleteReason('') }}>{deleteTarget === row.id ? 'Скрыть' : 'Удалить'}</button>
+							</div>}
+							{deleteTarget === row.id && canEdit && <div className="workshop-mobile-delete-confirm">
+								{isRevision && <div className="field"><label htmlFor={`mobile-delete-reason-${row.id}`}>Причина изменения</label><input id={`mobile-delete-reason-${row.id}`} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} maxLength={1000} required /></div>}
+								<button className="btn danger" type="button" disabled={Boolean(busyAction) || (isRevision && !deleteReason.trim())} onClick={() => deleteRow(row.id)}>Подтвердить удаление строки</button>
+							</div>}
+						</article>)}
+					</div>}
+					{day.rows.length > 0 && <div className="workshop-mobile-totals">
+						{day.totals.map((total) => <article className="workshop-mobile-total-card" key={`mobile-total-${total.productId}`}>
+							<strong>Итого: {total.productName}</strong>
+							<dl className="workshop-operation-values">
+										<WorkshopMetric label="Грязный вход" value={total.inputGross} />
+										<WorkshopMetric label="Рикша" value={total.tareWeight} />
+								<WorkshopMetric label="Чистый вход" value={total.inputNet} />
+									{total.injectorGross !== null && <WorkshopMetric label="Грязный вес после инъектора" value={total.injectorGross} />}
+								{total.injectorNet !== null && <WorkshopMetric label="Чистый вес после инъектора" value={total.injectorNet} />}
+									{total.massageGross !== null && <WorkshopMetric label="Грязный вес после массажёра" value={total.massageGross} />}
+								<WorkshopMetric label="Чистый вес после массажёра" value={total.massageNet} />
+								{total.injectorGrowthPercent !== null && <WorkshopMetric label="Прирост после инъектора" value={total.injectorGrowthPercent} suffix="%" />}
+								{total.massageLossPercent !== null && <WorkshopMetric label="Убыль после массажёра" value={total.massageLossPercent} suffix="%" />}
+								<WorkshopMetric label="Общий прирост" value={total.totalGrowthPercent} suffix="%" />
+							</dl>
+						</article>)}
+						<article className="workshop-mobile-total-card workshop-mobile-grand-total"><strong>Всего по всем продуктам</strong><dl className="workshop-operation-values"><WorkshopMetric label="Чистый вход" value={day.overallTotals.inputNet} /><WorkshopMetric label="Выход массажёра" value={day.overallTotals.massageNet} /></dl><span>Общий процент по разным продуктам не рассчитывается</span></article>
+					</div>}
+			</section>
+
+			{canCancel && (
+				<details className="workshop-cancel-section">
+					<summary>Отменить карточку</summary>
+					<form onSubmit={cancelDay}>
+						<div className="field"><label htmlFor="workshop-cancel-reason">Причина отмены</label><textarea id="workshop-cancel-reason" maxLength={1000} rows={2} value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} required /></div>
+						<button className="btn danger" type="submit" disabled={Boolean(busyAction) || !cancelReason.trim()}>{busyAction === 'cancel' ? 'Отменяем…' : 'Отменить карточку'}</button>
+					</form>
+				</details>
+			)}
+
+			{isAdmin && (
+				<details className="workshop-delete-card-section">
+					<summary>Удалить карточку</summary>
+					<p>Карточка, все её операции и история изменений будут удалены без возможности восстановления.</p>
+					<form onSubmit={deleteCard}>
+						<div className="field"><label htmlFor="workshop-delete-card-date">Для подтверждения введите дату карточки: {day.date}</label><input id="workshop-delete-card-date" type="date" value={deleteCardDate} onChange={(event) => setDeleteCardDate(event.target.value)} required /></div>
+						<button className="btn danger" type="submit" disabled={Boolean(busyAction) || deleteCardDate !== day.date}>{busyAction === 'delete-card' ? 'Удаляем…' : 'Удалить карточку и историю'}</button>
+					</form>
+				</details>
+			)}
+
+			{day.audits.length > 0 && (
+				<section className="panel workshop-audit-panel">
+					<div className="panel-head"><h2 className="panel-title">История изменений</h2></div>
+					<div className="workshop-audit-list">
+						{day.audits.map((audit) => (
+							<details className="workshop-audit-item" key={audit.id}>
+									<summary><strong>{auditLabels[audit.action] ?? 'Изменение карточки'}</strong><span>{audit.author.name} · {new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Minsk' }).format(new Date(audit.createdAt))}</span></summary>
+									{audit.reason && <p className="workshop-audit-reason">Причина: {audit.reason}</p>}
+									<dl className="workshop-audit-description">
+										{auditDescription(audit).map((item, index) => <div key={`${item.label}-${index}`}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}
+									</dl>
+							</details>
+						))}
+					</div>
+				</section>
+			)}
+		</>
+	)
+}
+
+function WorkshopDataRow({
+	day, row, canEdit, editing, deleting, busy, onEdit, onDeleteStart, onDelete, deleteReason,
+	setDeleteReason, deleteRequiresReason,
+}: {
+	day: WorkshopDayView
+	row: DayRow
+	canEdit: boolean
+	editing: boolean
+	deleting: boolean
+	busy: boolean
+	onEdit: () => void
+	onDeleteStart: () => void
+	onDelete: () => void
+	deleteReason: string
+	setDeleteReason: (value: string) => void
+	deleteRequiresReason: boolean
+}) {
+	return (
+		<>
+		<tr>
+			<td>{displayDate(day.date)}</td><td>{row.rowNumber}</td><td>{row.productName}</td>
+			<td>{displayWeight(row.inputGross)}</td>
+			<td>{displayWeight(row.tareWeight)}</td>
+			<td>{displayWeight(row.calculated.inputNet)}</td>
+			<td>{isTongueProductName(row.productName) ? '—' : displayWeight(row.injectorGross)}</td>
+			<td>{isTongueProductName(row.productName) ? '—' : displayWeight(row.calculated.injectorNet)}</td>
+			<td>{displayWeight(row.massageGross)}</td>
+			<td>{displayWeight(row.calculated.massageNet)}</td>
+			<td>{row.calculated.injectorGrowthPercent === null ? '—' : `${row.calculated.injectorGrowthPercent}%`}</td>
+			<td>{row.calculated.massageLossPercent === null ? '—' : `${row.calculated.massageLossPercent}%`}</td>
+			<td>{row.calculated.totalGrowthPercent === null ? '—' : `${row.calculated.totalGrowthPercent}%`}</td>
+			{canEdit && <td className="workshop-row-actions">
+				<button className="btn secondary" type="button" disabled={busy} onClick={onEdit}>{editing ? 'Закрыть' : 'Изменить'}</button>
+				<button className="btn secondary" type="button" disabled={busy} onClick={onDeleteStart}>{deleting ? 'Скрыть' : 'Удалить'}</button>
+			</td>}
+		</tr>
+		{deleting && canEdit && <tr><td colSpan={14} className="workshop-delete-confirm">
+				{deleteRequiresReason && <div className="field"><label htmlFor={`delete-reason-${row.id}`}>Причина изменения</label><input id={`delete-reason-${row.id}`} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} maxLength={1000} required /></div>}
+				<button className="btn danger" type="button" disabled={busy || (deleteRequiresReason && !deleteReason.trim())} onClick={onDelete}>Подтвердить удаление строки</button>
+			</td></tr>}
+		</>
+	)
+}
+
+function WorkshopTotalRow({ total, showActions }: { total: WorkshopDayView['totals'][number]; showActions: boolean }) {
+	return (
+		<tr className="workshop-product-total">
+			<td colSpan={3}>Итого: {total.productName}</td>
+			<td>{displayWeight(total.inputGross)}</td>
+			<td>{displayWeight(total.tareWeight)}</td>
+			<td>{displayWeight(total.inputNet)}</td>
+			<td>{displayWeight(total.injectorGross)}</td>
+			<td>{displayWeight(total.injectorNet)}</td>
+			<td>{displayWeight(total.massageGross)}</td>
+			<td>{displayWeight(total.massageNet)}</td>
+			<td>{total.injectorGrowthPercent === null ? '—' : `${total.injectorGrowthPercent}%`}</td>
+			<td>{total.massageLossPercent === null ? '—' : `${total.massageLossPercent}%`}</td>
+			<td>{total.totalGrowthPercent === null ? '—' : `${total.totalGrowthPercent}%`}</td>{showActions && <td />}
+		</tr>
+	)
+}
+
+function WorkshopMetric({ label, value, suffix = ' кг' }: { label: string; value: string | null; suffix?: string }) {
+	return <div><dt>{label}</dt><dd>{value === null ? '—' : `${displayWeight(value)}${suffix}`}</dd></div>
+}
+
+function WorkshopRowForm({
+	dayId, row, products, reasonRequired, busy, onCancel, onSaved,
+}: {
+	dayId: string
+	row: DayRow | null
+	products: ProductOption[]
+	reasonRequired: boolean
+	busy: boolean
+	onCancel: () => void
+	onSaved: (day: WorkshopDayView) => void
+}) {
+	const [productId, setProductId] = useState(row?.productId ?? products.find((item) => item.isActive)?.id ?? '')
+	const [inputGross, setInputGross] = useState(row?.inputGross ?? '')
+	const [tareWeight, setTareWeight] = useState(row?.tareWeight ?? '')
+	const [injectorGross, setInjectorGross] = useState(row?.injectorGross ?? '')
+	const [massageGross, setMassageGross] = useState(row?.massageGross ?? '')
+	const [reason, setReason] = useState('')
+	const [saving, setSaving] = useState(false)
+	const [error, setError] = useState('')
+	const [clientRequestId] = useState(createClientRequestId)
+	const selectedProduct = products.find((item) => item.id === productId)
+	const isTongue = selectedProduct ? isTongueProductName(selectedProduct.name) : false
+	const editingSameProduct = Boolean(row && row.productId === productId)
+	const cleanPreview = (gross: string, tare: string, legacyValue: string | null | undefined) => {
+		if (gross !== '' || tare !== '') return gross !== '' && tare !== '' ? deriveWorkshopCleanWeight(gross, tare) ?? '' : ''
+		return editingSameProduct ? legacyValue ?? '' : ''
+	}
+	const inputNet = cleanPreview(inputGross, tareWeight, row?.calculated.inputNet)
+	const injectorNet = cleanPreview(injectorGross, tareWeight, row?.calculated.injectorNet)
+	const massageNet = cleanPreview(massageGross, tareWeight, row?.calculated.massageNet)
+
+	async function submit(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault()
+		if (saving || !selectedProduct || (reasonRequired && !reason.trim())) return
+		setSaving(true)
+		setError('')
+		const payload = {
+			productId,
+			...(!row ? { clientRequestId } : {}),
+			inputGross,
+			tareWeight,
+				...(!isTongue ? { injectorGross } : {}),
+			massageGross,
+			...(reason.trim() ? { reason: reason.trim() } : {}),
+		}
+		try {
+			const response = await fetch(row ? `/api/workshop-days/${dayId}/rows/${row.id}` : `/api/workshop-days/${dayId}/rows`, {
+				method: row ? 'PATCH' : 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(payload),
+			})
+			const data = await response.json().catch(() => null)
+			if (!response.ok) {
+				setError(data?.error ?? 'Не удалось сохранить операцию')
+				return
+			}
+			onSaved(data.day)
+		} catch {
+			setError('Не удалось связаться с сервером')
+		} finally {
+			setSaving(false)
+		}
+	}
+
+	return (
+		<form className="form-card workshop-row-form" onSubmit={submit}>
+			<div className="workshop-row-form-head"><h2>{row ? `Операция №${row.rowNumber}` : 'Новая операция'}</h2><button className="btn secondary" type="button" onClick={onCancel}>Закрыть</button></div>
+			<div className="form-grid workshop-form-grid">
+				<div className="field full"><label htmlFor="workshop-row-product">Продукция</label><select id="workshop-row-product" value={productId} onChange={(event) => { setProductId(event.target.value); setInputGross(''); setTareWeight(''); setInjectorGross(''); setMassageGross('') }} required>
+						<option value="">Выберите продукцию</option>{products.filter((item) => item.isActive || item.id === row?.productId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+				</select></div>
+					{selectedProduct && <>
+					<WorkshopNumberField id="workshop-input-gross" label="Грязный вход, кг" value={inputGross} optional onChange={setInputGross} />
+					<WorkshopNumberField id="workshop-tare" label="Рикша, кг" value={tareWeight} optional onChange={setTareWeight} />
+					<WorkshopNumberField id="workshop-input-net" label="Чистый вход, кг" value={inputNet} readOnly />
+					{!isTongue && <>
+						<WorkshopNumberField id="workshop-injector-gross" label="Грязный вес после инъектора, кг" value={injectorGross} optional onChange={setInjectorGross} />
+						<WorkshopNumberField id="workshop-injector-net" label="Чистый вес после инъектора, кг" value={injectorNet} optional readOnly />
+					</>}
+					<WorkshopNumberField id="workshop-massage-gross" label="Грязный вес после массажёра, кг" value={massageGross} optional onChange={setMassageGross} />
+					<WorkshopNumberField id="workshop-massage-net" label="Чистый вес после массажёра, кг" value={massageNet} optional readOnly />
+				</>}
+				{reasonRequired && <div className="field full"><label htmlFor="workshop-revision-reason">Причина изменения подтверждённой карточки</label><textarea id="workshop-revision-reason" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={1000} rows={2} required /></div>}
+			</div>
+			{error && <p className="workshop-error" role="alert">{error}</p>}
+			<div className="form-actions"><button className="btn" type="submit" disabled={saving || busy || !selectedProduct || (reasonRequired && !reason.trim())}>{saving ? 'Сохраняем…' : 'Сохранить операцию'}</button><button className="btn secondary" type="button" onClick={onCancel}>Отмена</button></div>
+		</form>
+	)
+}
+
+function WorkshopNumberField({ id, label, value, onChange, optional = false, readOnly = false }: { id: string; label: string; value: string; onChange?: (value: string) => void; optional?: boolean; readOnly?: boolean }) {
+	return <div className="field"><label htmlFor={id}>{label}</label><input id={id} type="number" inputMode="decimal" min="0" step="0.001" value={value} onChange={(event) => onChange?.(event.target.value)} readOnly={readOnly} required={!optional && !readOnly} /></div>
+}

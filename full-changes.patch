@@ -1,0 +1,3540 @@
+diff --git a/app/api/workshop-days/[id]/cancel/route.ts b/app/api/workshop-days/[id]/cancel/route.ts
+new file mode 100644
+index 0000000..1715509
+--- /dev/null
++++ b/app/api/workshop-days/[id]/cancel/route.ts
+@@ -0,0 +1,47 @@
++import { NextResponse } from 'next/server'
++import { z } from 'zod'
++import { Prisma } from '@prisma/client'
++import { getCurrentUser } from '@/lib/auth'
++import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
++import { prisma } from '@/lib/prisma'
++import {
++	lockWorkshopDay,
++	WorkshopOperationError,
++	workshopDayInclude,
++	workshopDaySnapshot,
++	workshopDayView,
++} from '@/lib/workshop-operations'
++
++const schema = z.object({ reason: z.string().trim().min(1).max(1000) }).strict()
++
++export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
++	const user = await getCurrentUser()
++	if (!user || user.role !== 'ADMIN') return noWorkshopAccess(user)
++	const parsed = schema.safeParse(await request.json().catch(() => null))
++	if (!parsed.success) return NextResponse.json({ error: 'Укажите причину отмены карточки' }, { status: 400 })
++	const { id } = await params
++	try {
++		const day = await prisma.$transaction(async (tx) => {
++			const before = await lockWorkshopDay(tx, id)
++			if (!before) throw new WorkshopOperationError('Карточка не найдена', 404)
++			if (before.status === 'CANCELLED') throw new WorkshopOperationError('Карточка уже отменена', 409)
++			const afterBase = await tx.workshopMovementDay.update({ where: { id }, data: { status: 'CANCELLED' } })
++			const after = await tx.workshopMovementDay.findUnique({ where: { id: afterBase.id }, include: workshopDayInclude })
++			if (!after) throw new WorkshopOperationError('Карточка не найдена', 404)
++			await tx.workshopMovementAudit.create({
++				data: {
++					dayId: id,
++					authorId: user.id,
++					action: 'CANCELLED',
++					reason: parsed.data.reason,
++					before: { status: before.status, rows: workshopDaySnapshot(before) } as Prisma.InputJsonValue,
++					after: { status: after.status, rows: workshopDaySnapshot(after) } as Prisma.InputJsonValue,
++				},
++			})
++			return after
++		})
++		return NextResponse.json({ day: workshopDayView(day) })
++	} catch (error) {
++		return workshopErrorResponse(error)
++	}
++}
+diff --git a/app/api/workshop-days/[id]/confirm/route.ts b/app/api/workshop-days/[id]/confirm/route.ts
+new file mode 100644
+index 0000000..381795d
+--- /dev/null
++++ b/app/api/workshop-days/[id]/confirm/route.ts
+@@ -0,0 +1,63 @@
++import { NextResponse } from 'next/server'
++import { Prisma } from '@prisma/client'
++import { getCurrentUser } from '@/lib/auth'
++import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
++import { prisma } from '@/lib/prisma'
++import { calculateWorkshopRow } from '@/lib/workshop-calculations'
++import {
++	lockWorkshopDay,
++	WorkshopOperationError,
++	workshopDayInclude,
++	workshopDaySnapshot,
++	workshopDayView,
++} from '@/lib/workshop-operations'
++
++export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
++	const user = await getCurrentUser()
++	if (!user || user.role === 'VIEWER') return noWorkshopAccess(user)
++	const { id } = await params
++	try {
++		const day = await prisma.$transaction(async (tx) => {
++			const before = await lockWorkshopDay(tx, id)
++			if (!before) throw new WorkshopOperationError('Карточка не найдена', 404)
++			if (before.status === 'CANCELLED') throw new WorkshopOperationError('Отменённую карточку нельзя подтвердить', 409)
++			if (before.status === 'CONFIRMED') throw new WorkshopOperationError('Карточка уже подтверждена', 409)
++			if (!before.rows.length) throw new WorkshopOperationError('Добавьте хотя бы одну операцию', 400)
++
++			for (const row of before.rows) {
++				if (!row.product) throw new WorkshopOperationError('У строки отсутствует продукция', 400)
++				calculateWorkshopRow({
++					productId: row.productId,
++					productName: row.product.name,
++					inputGross: row.inputGross,
++					tareWeight: row.tareWeight,
++					injectorGross: row.injectorGross,
++					massageGross: row.massageGross,
++					inputNet: row.inputNet,
++					massageNet: row.massageNet,
++				})
++			}
++
++			const now = new Date()
++			await tx.workshopMovementDay.update({
++				where: { id },
++				data: { status: 'CONFIRMED', confirmedById: user.id, confirmedAt: now },
++			})
++			const after = await tx.workshopMovementDay.findUnique({ where: { id }, include: workshopDayInclude })
++			if (!after) throw new WorkshopOperationError('Карточка не найдена', 404)
++			await tx.workshopMovementAudit.create({
++				data: {
++					dayId: id,
++					authorId: user.id,
++					action: 'CONFIRMED',
++					before: { status: before.status, rows: workshopDaySnapshot(before) } as Prisma.InputJsonValue,
++					after: { status: after.status, rows: workshopDaySnapshot(after) } as Prisma.InputJsonValue,
++				},
++			})
++			return after
++		})
++		return NextResponse.json({ day: workshopDayView(day) })
++	} catch (error) {
++		return workshopErrorResponse(error)
++	}
++}
+diff --git a/app/api/workshop-days/[id]/route.ts b/app/api/workshop-days/[id]/route.ts
+new file mode 100644
+index 0000000..d62e355
+--- /dev/null
++++ b/app/api/workshop-days/[id]/route.ts
+@@ -0,0 +1,43 @@
++import { NextResponse } from 'next/server'
++import { getCurrentUser } from '@/lib/auth'
++import { workshopDayView, getWorkshopDay } from '@/lib/workshop-operations'
++import { z } from 'zod'
++import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
++import { prisma } from '@/lib/prisma'
++import { lockWorkshopDay, WorkshopOperationError } from '@/lib/workshop-operations'
++
++export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
++	const user = await getCurrentUser()
++	if (!user) return NextResponse.json({ error: 'Не авторизован' }, { status: 401 })
++	const { id } = await params
++	const day = await getWorkshopDay(id)
++	if (!day) return NextResponse.json({ error: 'Карточка не найдена' }, { status: 404 })
++	return NextResponse.json({ day: workshopDayView(day, user.role !== 'VIEWER') })
++}
++
++const deleteSchema = z.object({ confirmationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict()
++
++export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
++	const user = await getCurrentUser()
++	if (!user || user.role !== 'ADMIN') return noWorkshopAccess(user)
++	const parsed = deleteSchema.safeParse(await request.json().catch(() => null))
++	if (!parsed.success) return NextResponse.json({ error: 'Повторно укажите дату карточки' }, { status: 400 })
++	const { id } = await params
++	try {
++		const deleted = await prisma.$transaction(async (tx) => {
++			const day = await lockWorkshopDay(tx, id)
++			if (!day) throw new WorkshopOperationError('Карточка не найдена', 404)
++			const date = day.date.toISOString().slice(0, 10)
++			if (date !== parsed.data.confirmationDate) {
++				throw new WorkshopOperationError('Дата не совпадает. Карточка не удалена', 409)
++			}
++			await tx.workshopMovementAudit.deleteMany({ where: { dayId: id } })
++			await tx.workshopMovementRow.deleteMany({ where: { dayId: id } })
++			await tx.workshopMovementDay.delete({ where: { id } })
++			return { date }
++		})
++		return NextResponse.json({ deleted })
++	} catch (error) {
++		return workshopErrorResponse(error)
++	}
++}
+diff --git a/app/api/workshop-days/[id]/rows/[rowId]/route.ts b/app/api/workshop-days/[id]/rows/[rowId]/route.ts
+new file mode 100644
+index 0000000..0324f6b
+--- /dev/null
++++ b/app/api/workshop-days/[id]/rows/[rowId]/route.ts
+@@ -0,0 +1,86 @@
++import { NextResponse } from 'next/server'
++import { z } from 'zod'
++import { getCurrentUser } from '@/lib/auth'
++import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
++import { prisma } from '@/lib/prisma'
++import {
++	assertWorkshopEditor,
++	lockWorkshopDay,
++	lockWorkshopProduct,
++	parseWorkshopRowInput,
++	refreshWorkshopDayAfterMutation,
++	WorkshopOperationError,
++	workshopDayView,
++} from '@/lib/workshop-operations'
++
++const rowSchema = z.object({
++	productId: z.string().min(1),
++	inputGross: z.string().optional(),
++	tareWeight: z.string().optional(),
++	injectorGross: z.string().optional(),
++	injectorNet: z.string().optional(),
++	massageGross: z.string().optional(),
++	inputNet: z.string().optional(),
++	massageNet: z.string().optional(),
++	reason: z.string().max(1000).optional(),
++}).strict()
++
++export async function PATCH(request: Request, { params }: { params: Promise<{ id: string; rowId: string }> }) {
++	const user = await getCurrentUser()
++	if (!user || user.role === 'VIEWER') return noWorkshopAccess(user)
++	const parsed = rowSchema.safeParse(await request.json().catch(() => null))
++	if (!parsed.success) return NextResponse.json({ error: 'Проверьте значения операции' }, { status: 400 })
++	const { id, rowId } = await params
++	try {
++		const day = await prisma.$transaction(async (tx) => {
++			const before = await lockWorkshopDay(tx, id)
++			if (!before) throw new WorkshopOperationError('Карточка не найдена', 404)
++			assertWorkshopEditor(before.status, user.role)
++			if (before.status !== 'DRAFT' && !parsed.data.reason?.trim()) {
++				throw new WorkshopOperationError('Укажите причину изменения подтверждённой карточки', 400)
++			}
++			const existing = before.rows.find((row) => row.id === rowId)
++			if (!existing) throw new WorkshopOperationError('Строка не найдена', 404)
++			if (!(await lockWorkshopProduct(tx, parsed.data.productId))) {
++				throw new WorkshopOperationError('Активная продукция не найдена', 404)
++			}
++			const product = await tx.workshopProduct.findUnique({
++				where: { id: parsed.data.productId },
++				select: { id: true, name: true, isActive: true },
++			})
++			if (!product || (!product.isActive && product.id !== existing.productId)) {
++				throw new WorkshopOperationError('Активная продукция не найдена', 404)
++			}
++			const values = parseWorkshopRowInput(parsed.data, product)
++			await tx.workshopMovementRow.update({ where: { id: rowId }, data: values })
++			return refreshWorkshopDayAfterMutation(tx, before, user.id, 'ROW_UPDATED', parsed.data.reason?.trim())
++		})
++		return NextResponse.json({ day: workshopDayView(day) })
++	} catch (error) {
++		return workshopErrorResponse(error)
++	}
++}
++
++export async function DELETE(request: Request, { params }: { params: Promise<{ id: string; rowId: string }> }) {
++	const user = await getCurrentUser()
++	if (!user || user.role === 'VIEWER') return noWorkshopAccess(user)
++	const parsed = z.object({ reason: z.string().max(1000).optional() }).strict().safeParse(await request.json().catch(() => ({})))
++	if (!parsed.success) return NextResponse.json({ error: 'Проверьте причину изменения' }, { status: 400 })
++	const { id, rowId } = await params
++	try {
++		const day = await prisma.$transaction(async (tx) => {
++			const before = await lockWorkshopDay(tx, id)
++			if (!before) throw new WorkshopOperationError('Карточка не найдена', 404)
++			assertWorkshopEditor(before.status, user.role)
++			if (before.status !== 'DRAFT' && !parsed.data.reason?.trim()) {
++				throw new WorkshopOperationError('Укажите причину изменения подтверждённой карточки', 400)
++			}
++			if (!before.rows.some((row) => row.id === rowId)) throw new WorkshopOperationError('Строка не найдена', 404)
++			await tx.workshopMovementRow.delete({ where: { id: rowId } })
++			return refreshWorkshopDayAfterMutation(tx, before, user.id, 'ROW_DELETED', parsed.data.reason?.trim())
++		})
++		return NextResponse.json({ day: workshopDayView(day) })
++	} catch (error) {
++		return workshopErrorResponse(error)
++	}
++}
+diff --git a/app/api/workshop-days/[id]/rows/route.ts b/app/api/workshop-days/[id]/rows/route.ts
+new file mode 100644
+index 0000000..785cd09
+--- /dev/null
++++ b/app/api/workshop-days/[id]/rows/route.ts
+@@ -0,0 +1,90 @@
++import { NextResponse } from 'next/server'
++import { z } from 'zod'
++import { getCurrentUser } from '@/lib/auth'
++import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
++import { prisma } from '@/lib/prisma'
++import {
++	assertWorkshopEditor,
++	lockWorkshopDay,
++	lockWorkshopProduct,
++	matchesWorkshopRowRequest,
++	parseWorkshopRowInput,
++	refreshWorkshopDayAfterMutation,
++	WorkshopOperationError,
++	workshopDayView,
++} from '@/lib/workshop-operations'
++
++const rowSchema = z.object({
++	clientRequestId: z.string().uuid(),
++	productId: z.string().min(1),
++	inputGross: z.string().optional(),
++	tareWeight: z.string().optional(),
++	injectorGross: z.string().optional(),
++	injectorNet: z.string().optional(),
++	massageGross: z.string().optional(),
++	inputNet: z.string().optional(),
++	massageNet: z.string().optional(),
++	reason: z.string().max(1000).optional(),
++}).strict()
++
++export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
++	const user = await getCurrentUser()
++	if (!user || user.role === 'VIEWER') return noWorkshopAccess(user)
++	const parsed = rowSchema.safeParse(await request.json().catch(() => null))
++	if (!parsed.success) return NextResponse.json({ error: 'Проверьте значения операции' }, { status: 400 })
++	const { id } = await params
++	try {
++		const result = await prisma.$transaction(async (tx) => {
++			const before = await lockWorkshopDay(tx, id)
++			if (!before) throw new WorkshopOperationError('Карточка не найдена', 404)
++			const existing = before.rows.find((row) => row.clientRequestId === parsed.data.clientRequestId)
++			if (existing) {
++				if (existing.productId !== parsed.data.productId) {
++					throw new WorkshopOperationError('Этот ключ уже использован для другой операции', 409)
++				}
++				const product = await tx.workshopProduct.findUnique({
++					where: { id: existing.productId },
++					select: { id: true, name: true },
++				})
++				if (!product) throw new WorkshopOperationError('Продукция не найдена', 404)
++				const values = parseWorkshopRowInput(parsed.data, product)
++				if (!matchesWorkshopRowRequest(existing, values)) {
++					throw new WorkshopOperationError('Этот ключ уже использован для другой операции', 409)
++				}
++				return { day: before, replayed: true }
++			}
++			const previousCreation = await tx.workshopMovementAudit.findUnique({
++				where: { dayId_clientRequestId: { dayId: id, clientRequestId: parsed.data.clientRequestId } },
++				select: { id: true },
++			})
++			if (previousCreation) {
++				throw new WorkshopOperationError('Операция с этим ключом уже была обработана и затем удалена', 409)
++			}
++			assertWorkshopEditor(before.status, user.role)
++			if (before.status !== 'DRAFT' && !parsed.data.reason?.trim()) {
++				throw new WorkshopOperationError('Укажите причину изменения подтверждённой карточки', 400)
++			}
++			if (!(await lockWorkshopProduct(tx, parsed.data.productId))) {
++				throw new WorkshopOperationError('Активная продукция не найдена', 404)
++			}
++			const product = await tx.workshopProduct.findUnique({
++				where: { id: parsed.data.productId },
++				select: { id: true, name: true, isActive: true },
++			})
++			if (!product || !product.isActive) throw new WorkshopOperationError('Активная продукция не найдена', 404)
++			const values = parseWorkshopRowInput(parsed.data, product)
++			const rowNumber = Math.max(0, ...before.rows.map((row) => row.rowNumber)) + 1
++			await tx.workshopMovementRow.create({ data: { ...values, dayId: id, rowNumber, clientRequestId: parsed.data.clientRequestId } })
++			const day = await refreshWorkshopDayAfterMutation(
++				tx, before, user.id, 'ROW_ADDED', parsed.data.reason?.trim(), parsed.data.clientRequestId,
++			)
++			return { day, replayed: false }
++		})
++		return NextResponse.json(
++			{ day: workshopDayView(result.day), replayed: result.replayed },
++			{ status: result.replayed ? 200 : 201 },
++		)
++	} catch (error) {
++		return workshopErrorResponse(error)
++	}
++}
+diff --git a/app/api/workshop-days/import-preview/route.ts b/app/api/workshop-days/import-preview/route.ts
+new file mode 100644
+index 0000000..9fa330d
+--- /dev/null
++++ b/app/api/workshop-days/import-preview/route.ts
+@@ -0,0 +1,52 @@
++import { NextResponse } from 'next/server'
++import { getCurrentUser } from '@/lib/auth'
++import { noWorkshopAccess } from '@/lib/workshop-api'
++import { prisma } from '@/lib/prisma'
++import { assertWorkshopExcelFile, parseWorkshopExcel } from '@/lib/workshop-excel-import'
++
++export const runtime = 'nodejs'
++
++const MAX_MULTIPART_BYTES = 5.5 * 1024 * 1024
++
++async function readBoundedBody(request: Request) {
++	if (!request.body) return Buffer.alloc(0)
++	const reader = request.body.getReader()
++	const chunks: Buffer[] = []
++	let total = 0
++	while (true) {
++		const { done, value } = await reader.read()
++		if (done) break
++		total += value.byteLength
++		if (total > MAX_MULTIPART_BYTES) {
++			await reader.cancel()
++			return null
++		}
++		chunks.push(Buffer.from(value))
++	}
++	return Buffer.concat(chunks, total)
++}
++
++export async function POST(request: Request) {
++	const user = await getCurrentUser()
++	if (!user || user.role === 'VIEWER') return noWorkshopAccess(user)
++	const contentLength = Number(request.headers.get('content-length') ?? 0)
++	if (contentLength > MAX_MULTIPART_BYTES) return NextResponse.json({ error: 'Размер файла не должен превышать 5 МБ' }, { status: 413 })
++	try {
++		const body = await readBoundedBody(request)
++		if (!body) return NextResponse.json({ error: 'Размер файла не должен превышать 5 МБ' }, { status: 413 })
++		const boundedRequest = new Request(request.url, { method: 'POST', headers: request.headers, body })
++		const form = await boundedRequest.formData()
++		const file = form.get('file')
++		if (!(file instanceof File)) return NextResponse.json({ error: 'Выберите файл Excel' }, { status: 400 })
++		assertWorkshopExcelFile(file.name, file.type, file.size)
++		const catalog = await prisma.workshopProduct.findMany({
++			where: { isActive: true },
++			select: { id: true, name: true },
++			orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
++		})
++		const result = parseWorkshopExcel(Buffer.from(await file.arrayBuffer()), catalog)
++		return NextResponse.json({ ...result, products: catalog })
++	} catch (error) {
++		return NextResponse.json({ error: error instanceof Error ? error.message : 'Не удалось прочитать Excel-файл' }, { status: 400 })
++	}
++}
+diff --git a/app/api/workshop-days/import/route.ts b/app/api/workshop-days/import/route.ts
+new file mode 100644
+index 0000000..43e26d4
+--- /dev/null
++++ b/app/api/workshop-days/import/route.ts
+@@ -0,0 +1,77 @@
++import { NextResponse } from 'next/server'
++import { Prisma } from '@prisma/client'
++import { z } from 'zod'
++import { getCurrentUser } from '@/lib/auth'
++import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
++import { prisma } from '@/lib/prisma'
++import {
++	lockWorkshopDay,
++	lockWorkshopProduct,
++	parseWorkshopRowInput,
++	refreshWorkshopDayAfterMutation,
++	WorkshopOperationError,
++	workshopDayView,
++} from '@/lib/workshop-operations'
++
++const weight = z.string().max(20).nullable().optional()
++const importSchema = z.object({
++	date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
++	rows: z.array(z.object({
++		clientRequestId: z.string().uuid(),
++		rowNumber: z.number().int().positive().max(10_000),
++		productId: z.string().min(1),
++		inputGross: weight,
++		tareWeight: weight,
++		inputNet: weight,
++		injectorNet: weight,
++		massageNet: weight,
++	})).min(1).max(500),
++}).strict()
++
++export async function POST(request: Request) {
++	const user = await getCurrentUser()
++	if (!user || user.role === 'VIEWER') return noWorkshopAccess(user)
++	const length = Number(request.headers.get('content-length') ?? 0)
++	if (length > 1024 * 1024) return NextResponse.json({ error: 'Слишком большой запрос импорта' }, { status: 413 })
++	const parsed = importSchema.safeParse(await request.json().catch(() => null))
++	if (!parsed.success) return NextResponse.json({ error: 'Проверьте дату и строки импорта' }, { status: 400 })
++	const { date, rows } = parsed.data
++	const validDate = new Date(`${date}T00:00:00.000Z`)
++	if (!Number.isFinite(validDate.getTime()) || validDate.toISOString().slice(0, 10) !== date) {
++		return NextResponse.json({ error: 'Укажите существующую календарную дату' }, { status: 400 })
++	}
++	const rowNumbers = rows.map((row) => row.rowNumber)
++	if (new Set(rowNumbers).size !== rowNumbers.length) return NextResponse.json({ error: 'Номера операций должны быть уникальными' }, { status: 400 })
++	const productIds = [...new Set(rows.map((row) => row.productId))].sort((a, b) => a.localeCompare(b))
++	try {
++		const result = await prisma.$transaction(async (tx) => {
++			for (const productId of productIds) {
++				if (!(await lockWorkshopProduct(tx, productId))) throw new WorkshopOperationError('Продукция не найдена или деактивирована', 409)
++			}
++			const products = await tx.workshopProduct.findMany({ where: { id: { in: productIds }, isActive: true } })
++			const productById = new Map(products.map((product) => [product.id, product]))
++			if (products.length !== productIds.length) throw new WorkshopOperationError('Продукция не найдена или деактивирована', 409)
++			const prepared = rows.map((row) => {
++				const product = productById.get(row.productId)!
++				const values = parseWorkshopRowInput(row, product)
++				return { row, values }
++			})
++			const created = await tx.workshopMovementDay.create({ data: { date: validDate, createdById: user.id } })
++			let current = await lockWorkshopDay(tx, created.id)
++			if (!current) throw new WorkshopOperationError('Не удалось создать дневную карточку', 500)
++			for (const { row, values } of prepared) {
++				await tx.workshopMovementRow.create({
++					data: { ...values, dayId: created.id, rowNumber: row.rowNumber, clientRequestId: row.clientRequestId },
++				})
++				current = await refreshWorkshopDayAfterMutation(tx, current, user.id, 'ROW_ADDED', undefined, row.clientRequestId)
++			}
++			return { day: workshopDayView(current), created: true }
++		}, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
++		return NextResponse.json(result, { status: 201 })
++	} catch (error) {
++		if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
++			return NextResponse.json({ error: 'Карточка за эту дату уже существует; проверьте список карточек перед повторным импортом' }, { status: 409 })
++		}
++		return workshopErrorResponse(error)
++	}
++}
+diff --git a/app/api/workshop-days/route.ts b/app/api/workshop-days/route.ts
+new file mode 100644
+index 0000000..aece979
+--- /dev/null
++++ b/app/api/workshop-days/route.ts
+@@ -0,0 +1,41 @@
++import { NextResponse } from 'next/server'
++import { z } from 'zod'
++import { Prisma } from '@prisma/client'
++import { getCurrentUser } from '@/lib/auth'
++import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
++import { prisma } from '@/lib/prisma'
++
++const createDaySchema = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict()
++
++export async function GET() {
++	const user = await getCurrentUser()
++	if (!user) return NextResponse.json({ error: 'Не авторизован' }, { status: 401 })
++	const days = await prisma.workshopMovementDay.findMany({
++		orderBy: { date: 'desc' },
++		include: {
++			createdBy: { select: { id: true, name: true } },
++			_count: { select: { rows: true } },
++		},
++	})
++	return NextResponse.json({ days })
++}
++
++export async function POST(request: Request) {
++	const user = await getCurrentUser()
++	if (!user || user.role === 'VIEWER') return noWorkshopAccess(user)
++	const parsed = createDaySchema.safeParse(await request.json().catch(() => null))
++	if (!parsed.success) return NextResponse.json({ error: 'Укажите дату карточки' }, { status: 400 })
++	const date = new Date(`${parsed.data.date}T00:00:00.000Z`)
++	if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== parsed.data.date) {
++		return NextResponse.json({ error: 'Укажите существующую календарную дату' }, { status: 400 })
++	}
++	try {
++		const day = await prisma.workshopMovementDay.create({ data: { date, createdById: user.id } })
++		return NextResponse.json({ day }, { status: 201 })
++	} catch (error) {
++		if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
++			return NextResponse.json({ error: 'Карточка за эту дату уже существует' }, { status: 409 })
++		}
++		return workshopErrorResponse(error)
++	}
++}
+diff --git a/app/api/workshop-products/[id]/route.ts b/app/api/workshop-products/[id]/route.ts
+new file mode 100644
+index 0000000..c0db2b7
+--- /dev/null
++++ b/app/api/workshop-products/[id]/route.ts
+@@ -0,0 +1,41 @@
++import { NextResponse } from 'next/server'
++import { z } from 'zod'
++import { getCurrentUser } from '@/lib/auth'
++import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
++import { prisma } from '@/lib/prisma'
++import { WorkshopOperationError } from '@/lib/workshop-operations'
++import { isTongueProductName } from '@/lib/workshop-product-name'
++
++const updateSchema = z.object({
++	name: z.string().trim().min(1).max(120).optional(),
++	isActive: z.boolean().optional(),
++	sortOrder: z.number().int().min(0).max(10000).optional(),
++}).strict().refine((value) => Object.keys(value).length > 0)
++
++export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
++	const user = await getCurrentUser()
++	if (!user || user.role !== 'ADMIN') return noWorkshopAccess(user)
++	const parsed = updateSchema.safeParse(await request.json().catch(() => null))
++	if (!parsed.success) return NextResponse.json({ error: 'Проверьте изменения продукции' }, { status: 400 })
++	try {
++		const { id } = await params
++		const product = await prisma.$transaction(async (tx) => {
++			const locked = await tx.$queryRaw<Array<{ id: string }>>`
++				SELECT "id" FROM "WorkshopProduct" WHERE "id" = ${id} FOR UPDATE
++			`
++			if (!locked.length) throw new WorkshopOperationError('Продукция не найдена', 404)
++			if (parsed.data.name) {
++				const existing = await tx.workshopProduct.findUnique({ where: { id }, select: { name: true } })
++				if (!existing) throw new WorkshopOperationError('Продукция не найдена', 404)
++				const rowCount = await tx.workshopMovementRow.count({ where: { productId: id } })
++				if (rowCount > 0 && isTongueProductName(existing.name) !== isTongueProductName(parsed.data.name)) {
++					throw new WorkshopOperationError('Нельзя переименовать продукцию в «Язык» или из «Язык» после создания операций', 409)
++				}
++			}
++			return tx.workshopProduct.update({ where: { id }, data: parsed.data })
++		})
++		return NextResponse.json({ product })
++	} catch (error) {
++		return workshopErrorResponse(error)
++	}
++}
+diff --git a/app/api/workshop-products/route.ts b/app/api/workshop-products/route.ts
+new file mode 100644
+index 0000000..170e2c0
+--- /dev/null
++++ b/app/api/workshop-products/route.ts
+@@ -0,0 +1,33 @@
++import { NextResponse } from 'next/server'
++import { z } from 'zod'
++import { getCurrentUser } from '@/lib/auth'
++import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
++import { prisma } from '@/lib/prisma'
++
++const productSchema = z.object({
++	name: z.string().trim().min(1).max(120),
++	sortOrder: z.number().int().min(0).max(10000).optional(),
++}).strict()
++
++export async function GET() {
++	const user = await getCurrentUser()
++	if (!user) return NextResponse.json({ error: 'Не авторизован' }, { status: 401 })
++	const products = await prisma.workshopProduct.findMany({
++		orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
++		include: { _count: { select: { rows: true } } },
++	})
++	return NextResponse.json({ products })
++}
++
++export async function POST(request: Request) {
++	const user = await getCurrentUser()
++	if (!user || user.role === 'VIEWER') return noWorkshopAccess(user)
++	const parsed = productSchema.safeParse(await request.json().catch(() => null))
++	if (!parsed.success) return NextResponse.json({ error: 'Проверьте название и тип расчёта' }, { status: 400 })
++	try {
++		const product = await prisma.workshopProduct.create({ data: parsed.data })
++		return NextResponse.json({ product }, { status: 201 })
++	} catch (error) {
++		return workshopErrorResponse(error)
++	}
++}
+diff --git a/app/globals.css b/app/globals.css
+index cc8586a..e4ea19e 100644
+--- a/app/globals.css
++++ b/app/globals.css
+@@ -1298,3 +1298,658 @@ button,
+ 		transition: none;
+ 	}
+ }
++
++.workshop-create-form {
++	display: grid;
++	grid-template-columns: minmax(200px, 280px) auto minmax(0, 1fr);
++	align-items: end;
++	gap: 12px;
++	margin-bottom: 20px;
++	padding: 16px;
++	border: 1px solid var(--line);
++	border-radius: 14px;
++	background: var(--surface);
++}
++.workshop-card-creation {
++	margin-bottom: 20px;
++}
++.workshop-import-mode,
++.workshop-import-upload,
++.workshop-import-actions,
++.workshop-import-row-head {
++	display: flex;
++	align-items: center;
++	flex-wrap: wrap;
++	gap: 10px;
++}
++.workshop-import-mode {
++	margin-bottom: 10px;
++}
++.workshop-import {
++	display: grid;
++	gap: 14px;
++	padding: 16px;
++	border: 1px solid var(--line);
++	border-radius: 14px;
++	background: var(--surface);
++}
++.workshop-import-upload .field {
++	min-width: min(100%, 320px);
++}
++.workshop-import-notice {
++	margin: 0;
++	color: #526158;
++}
++.workshop-import-date {
++	max-width: 320px;
++}
++.workshop-import-rows {
++	display: grid;
++	gap: 12px;
++}
++.workshop-import-row {
++	min-width: 0;
++	padding: 14px;
++	border: 1px solid var(--line);
++	border-radius: 12px;
++	background: #fff;
++}
++.workshop-import-row-head {
++	justify-content: space-between;
++	margin-bottom: 12px;
++}
++.workshop-import-row-head strong {
++	min-width: 0;
++	overflow-wrap: anywhere;
++}
++.workshop-import-fields {
++	display: grid;
++	grid-template-columns: repeat(3, minmax(0, 1fr));
++	gap: 10px;
++}
++.workshop-import-fields .field {
++	min-width: 0;
++}
++.workshop-import-product {
++	grid-column: span 2;
++}
++.workshop-import-fields input,
++.workshop-import-fields select,
++.workshop-import-upload input {
++	box-sizing: border-box;
++	width: 100%;
++	min-width: 0;
++}
++.workshop-import-field-errors {
++	margin: 10px 0 0;
++	padding-left: 20px;
++	color: #b74e3a;
++	font-size: 13px;
++}
++.workshop-import-field-error {
++	color: #b74e3a;
++}
++.workshop-import-actions {
++	justify-content: space-between;
++}
++.workshop-import input,
++.workshop-import select {
++	min-height: 42px;
++}
++.workshop-error {
++	margin: 8px 0 0;
++	color: #b74e3a;
++	font-size: 13px;
++}
++.workshop-create-form .workshop-error {
++	grid-column: 1 / -1;
++}
++.workshop-days-panel,
++.workshop-products-panel,
++.workshop-table-panel,
++.workshop-audit-panel {
++	margin-bottom: 20px;
++}
++.workshop-day-list,
++.workshop-product-list,
++.workshop-audit-list {
++	display: grid;
++}
++.workshop-day-card {
++	display: flex;
++	align-items: center;
++	justify-content: space-between;
++	gap: 14px;
++	padding: 16px 20px;
++	border-bottom: 1px solid var(--line);
++}
++.workshop-day-card:last-child,
++.workshop-product-item:last-child {
++	border-bottom: 0;
++}
++.workshop-day-card:hover {
++	background: #f9fbf9;
++}
++.workshop-day-card-main,
++.workshop-product-item > div {
++	display: grid;
++	gap: 5px;
++	min-width: 0;
++}
++.workshop-day-card-main > strong {
++	font-size: 16px;
++}
++.workshop-day-card-main > span,
++.workshop-product-item > div > span {
++	color: var(--muted);
++	font-size: 12px;
++}
++.workshop-status {
++	flex: 0 0 auto;
++	padding: 6px 9px;
++	border-radius: 8px;
++	background: #f0f3f1;
++	color: #66736b;
++	font-size: 11px;
++	font-weight: 800;
++}
++.workshop-status-confirmed {
++	background: #eaf5ee;
++	color: #237a4b;
++}
++.workshop-status-review_required {
++	background: #fff7e6;
++	color: #86601b;
++}
++.workshop-status-cancelled {
++	background: #fff0ed;
++	color: #b74e3a;
++}
++.workshop-empty {
++	margin: 0;
++	padding: 25px 20px;
++	color: var(--muted);
++	font-size: 13px;
++}
++.workshop-product-form {
++	display: grid;
++	grid-template-columns: minmax(0, 1fr) auto;
++	align-items: end;
++	gap: 12px;
++	padding: 16px 20px;
++	border-bottom: 1px solid var(--line);
++}
++.workshop-product-item {
++	display: flex;
++	align-items: center;
++	justify-content: space-between;
++	gap: 12px;
++	padding: 13px 20px;
++	border-bottom: 1px solid var(--line);
++}
++.workshop-products-error {
++	padding-inline: 20px;
++}
++.workshop-product-hint {
++	margin: 0;
++	padding: 0 20px 14px;
++	color: var(--muted);
++	font-size: 12px;
++}
++.workshop-detail-topbar {
++	align-items: flex-end;
++}
++.workshop-back-link {
++	color: var(--green);
++	font-size: 12px;
++	font-weight: 800;
++}
++.workshop-detail-actions {
++	display: flex;
++	align-items: center;
++	justify-content: flex-end;
++	flex-wrap: wrap;
++	gap: 8px;
++}
++.workshop-notice {
++	margin-bottom: 18px;
++}
++.workshop-table-wrap {
++	width: 100%;
++	max-width: 100%;
++	overflow-x: auto;
++}
++.workshop-mobile-operations,
++.workshop-mobile-totals {
++	display: none;
++}
++.workshop-table {
++	width: 100%;
++	min-width: 1220px;
++	border-collapse: collapse;
++}
++.workshop-table th,
++.workshop-table td {
++	padding: 10px 9px;
++	border-bottom: 1px solid var(--line);
++	text-align: right;
++	white-space: nowrap;
++	font-size: 12px;
++	font-variant-numeric: tabular-nums;
++}
++.workshop-table th {
++	background: #f5f8f6;
++	color: #526158;
++	font-size: 11px;
++	font-weight: 800;
++}
++.workshop-table th:nth-child(1),
++.workshop-table td:nth-child(1),
++.workshop-table th:nth-child(3),
++.workshop-table td:nth-child(3) {
++	text-align: left;
++}
++.workshop-table th:nth-child(3),
++.workshop-table td:nth-child(3) {
++	min-width: 180px;
++}
++.workshop-table tbody tr:hover {
++	background: #fbfcfb;
++}
++.workshop-table .workshop-product-total td {
++	background: #eaf2f8;
++	font-weight: 800;
++}
++.workshop-table .workshop-grand-total td {
++	background: #e2f0d9;
++	font-weight: 800;
++}
++.workshop-row-actions {
++	display: flex;
++	gap: 5px;
++}
++.workshop-row-actions .btn {
++	padding: 7px 8px;
++	font-size: 11px;
++}
++.workshop-product-actions {
++	display: flex;
++	flex-wrap: wrap;
++	gap: 8px;
++}
++.workshop-product-edit {
++	display: grid;
++	grid-template-columns: minmax(0, 1fr) auto;
++	align-items: end;
++	gap: 10px;
++	width: 100%;
++}
++.workshop-delete-confirm {
++	text-align: left !important;
++	white-space: normal !important;
++}
++.workshop-delete-confirm .field {
++	max-width: 500px;
++	margin-bottom: 10px;
++}
++.workshop-row-form {
++	max-width: none;
++	margin-bottom: 18px;
++}
++.workshop-row-form-head {
++	display: flex;
++	align-items: center;
++	justify-content: space-between;
++	gap: 10px;
++	margin-bottom: 15px;
++}
++.workshop-row-form-head h2 {
++	margin: 0;
++	font-size: 18px;
++}
++.workshop-form-grid {
++	grid-template-columns: repeat(2, minmax(0, 1fr));
++}
++.workshop-cancel-section {
++	margin: 10px 0 22px;
++	padding: 14px 16px;
++	border: 1px solid var(--line);
++	border-radius: 12px;
++	background: var(--surface);
++}
++.workshop-cancel-section summary {
++	color: #b74e3a;
++	font-size: 13px;
++	font-weight: 800;
++	cursor: pointer;
++}
++.workshop-cancel-section form {
++	display: grid;
++	grid-template-columns: minmax(0, 1fr) auto;
++	align-items: end;
++	gap: 12px;
++	margin-top: 14px;
++}
++.workshop-audit-item {
++	padding: 13px 18px;
++	border-bottom: 1px solid var(--line);
++}
++.workshop-audit-item summary {
++	display: flex;
++	justify-content: space-between;
++	gap: 10px;
++	cursor: pointer;
++}
++.workshop-audit-item summary span,
++.workshop-audit-item > p {
++	color: var(--muted);
++	font-size: 12px;
++}
++.workshop-audit-reason {
++	margin: 10px 0 0;
++	white-space: pre-wrap;
++	overflow-wrap: anywhere;
++}
++.workshop-audit-description {
++	display: grid;
++	gap: 6px;
++	margin: 12px 0 0;
++}
++.workshop-audit-description > div {
++	display: grid;
++	grid-template-columns: minmax(150px, 0.4fr) minmax(0, 1fr);
++	gap: 12px;
++}
++.workshop-audit-description dt {
++	color: var(--muted);
++	font-size: 12px;
++}
++.workshop-audit-description dd {
++	min-width: 0;
++	margin: 0;
++	font-size: 13px;
++	font-variant-numeric: tabular-nums;
++	overflow-wrap: anywhere;
++}
++.workshop-delete-card-section {
++	margin: 10px 0 22px;
++	padding: 14px 16px;
++	border: 1px solid #edc5bd;
++	border-radius: 12px;
++	background: var(--surface);
++}
++.workshop-delete-card-section > summary {
++	color: #b74e3a;
++	font-size: 13px;
++	font-weight: 800;
++	cursor: pointer;
++}
++.workshop-delete-card-section > p {
++	max-width: 680px;
++	color: var(--muted);
++	font-size: 13px;
++}
++.workshop-delete-card-section form {
++	display: grid;
++	grid-template-columns: minmax(0, 1fr) auto;
++	align-items: end;
++	gap: 12px;
++}
++.workshop-delete-card-section .field {
++	max-width: 360px;
++}
++.workshop-operation-card,
++.workshop-mobile-total-card {
++	min-width: 0;
++	padding: 14px;
++	border: 1px solid var(--line);
++	border-radius: 12px;
++	background: var(--surface);
++}
++.workshop-operation-card-head {
++	display: grid;
++	gap: 4px;
++	margin-bottom: 12px;
++}
++.workshop-operation-card-head strong {
++	font-size: 14px;
++}
++.workshop-operation-card-head span,
++.workshop-mobile-total-card > strong {
++	font-size: 15px;
++	overflow-wrap: anywhere;
++}
++.workshop-operation-values {
++	display: grid;
++	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++	gap: 10px 12px;
++	margin: 0;
++}
++.workshop-operation-values > div {
++	min-width: 0;
++}
++.workshop-operation-values dt {
++	color: var(--muted);
++	font-size: 11px;
++	line-height: 1.35;
++}
++.workshop-operation-values dd {
++	margin: 3px 0 0;
++	font-size: 13px;
++	font-weight: 750;
++	font-variant-numeric: tabular-nums;
++	white-space: nowrap;
++}
++.workshop-mobile-row-actions {
++	display: flex;
++	flex-wrap: wrap;
++	gap: 8px;
++	margin-top: 12px;
++}
++.workshop-mobile-delete-confirm {
++	margin-top: 12px;
++}
++.workshop-mobile-totals {
++	gap: 10px;
++	margin-top: 14px;
++}
++.workshop-mobile-total-card {
++	display: grid;
++	gap: 12px;
++}
++.workshop-mobile-grand-total {
++	background: #e2f0d9;
++}
++.workshop-mobile-grand-total > span {
++	color: var(--muted);
++	font-size: 12px;
++}
++
++@media (max-width: 760px) {
++	.workshop-create-form,
++	.workshop-product-form,
++	.workshop-cancel-section form {
++		grid-template-columns: minmax(0, 1fr);
++	}
++	.workshop-detail-topbar {
++		align-items: stretch;
++	}
++	.workshop-detail-actions {
++		justify-content: flex-start;
++	}
++	.workshop-day-card,
++	.workshop-product-item {
++		align-items: flex-start;
++		flex-direction: column;
++	}
++	.workshop-row-actions {
++		flex-direction: column;
++	}
++	.workshop-audit-item summary {
++		flex-direction: column;
++	}
++	.workshop-product-edit {
++		grid-template-columns: minmax(0, 1fr);
++	}
++}
++
++@media (max-width: 560px) {
++	.workshop-form-grid {
++		grid-template-columns: minmax(0, 1fr);
++	}
++	.workshop-row-form .form-actions {
++		align-items: stretch;
++		flex-direction: column;
++	}
++}
++
++@media (max-width: 1024px) {
++	.workshop-table-wrap {
++		display: none;
++	}
++	.workshop-mobile-operations,
++	.workshop-mobile-totals {
++		display: grid;
++		gap: 12px;
++	}
++	.workshop-operation-card,
++	.workshop-mobile-total-card {
++		padding: 16px;
++	}
++}
++
++@media (max-width: 767px) {
++	.workshop-main {
++		padding-left: max(14px, env(safe-area-inset-left));
++		padding-right: max(14px, env(safe-area-inset-right));
++		padding-bottom: max(28px, env(safe-area-inset-bottom));
++	}
++	.workshop-mobile-operations,
++	.workshop-mobile-totals {
++		gap: 10px;
++	}
++	.workshop-create-form,
++	.workshop-import-fields {
++		grid-template-columns: minmax(0, 1fr);
++	}
++	.workshop-import-product {
++		grid-column: auto;
++	}
++	.workshop-import-upload,
++	.workshop-import-actions,
++	.workshop-import-mode {
++		align-items: stretch;
++		flex-direction: column;
++	}
++	.workshop-import-upload > *,
++	.workshop-import-actions .btn,
++	.workshop-import-mode .btn,
++	.workshop-import-row-head .btn {
++		width: 100%;
++		min-height: 44px;
++	}
++	.workshop-import input,
++	.workshop-import select {
++		font-size: 16px;
++	}
++	.workshop-product-form,
++	.workshop-cancel-section form,
++	.workshop-delete-card-section form {
++		grid-template-columns: minmax(0, 1fr);
++	}
++	.workshop-create-form,
++	.workshop-product-form {
++		padding: 14px;
++	}
++	.workshop-row-form,
++	.workshop-table-panel,
++	.workshop-audit-panel,
++	.workshop-products-panel,
++	.workshop-days-panel {
++		min-width: 0;
++		max-width: 100%;
++	}
++	.workshop-row-form .field,
++	.workshop-create-form .field,
++	.workshop-product-form .field,
++	.workshop-delete-card-section .field {
++		min-width: 0;
++		width: 100%;
++	}
++	.workshop-row-form input,
++	.workshop-row-form select,
++	.workshop-row-form textarea,
++	.workshop-create-form input,
++	.workshop-product-form input,
++	.workshop-product-form select,
++	.workshop-delete-card-section input {
++		box-sizing: border-box;
++		width: 100%;
++		max-width: 100%;
++		min-height: 44px;
++		font-size: 16px;
++	}
++	.workshop-row-form .form-actions,
++	.workshop-mobile-row-actions,
++	.workshop-mobile-delete-confirm .btn,
++	.workshop-create-form > .btn,
++	.workshop-product-form > .btn,
++	.workshop-delete-card-section form > .btn {
++		min-height: 44px;
++	}
++	.workshop-day-card {
++		align-items: flex-start;
++		flex-direction: column;
++		padding: 14px 16px;
++	}
++	.workshop-day-card-main,
++	.workshop-day-card-main > span {
++		max-width: 100%;
++		overflow-wrap: anywhere;
++	}
++	.workshop-detail-actions,
++	.workshop-product-actions {
++		justify-content: flex-start;
++		max-width: 100%;
++	}
++	.workshop-detail-actions .btn,
++	.workshop-product-actions .btn,
++	.workshop-mobile-row-actions .btn {
++		min-height: 44px;
++	}
++	.workshop-audit-item {
++		min-width: 0;
++		padding: 13px 14px;
++	}
++	.workshop-audit-item summary {
++		min-width: 0;
++		align-items: flex-start;
++	}
++	.workshop-audit-item summary span {
++		overflow-wrap: anywhere;
++	}
++	.workshop-audit-description > div {
++		grid-template-columns: minmax(0, 1fr);
++		gap: 2px;
++	}
++	.workshop-operation-values {
++		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++	}
++	.workshop-operation-values dd {
++		white-space: normal;
++		overflow-wrap: anywhere;
++	}
++	.workshop-delete-card-section {
++		padding: 13px;
++	}
++}
++
++@media (max-width: 380px) {
++	.workshop-operation-card,
++	.workshop-mobile-total-card {
++		padding: 12px;
++	}
++	.workshop-operation-values {
++		grid-template-columns: minmax(0, 1fr);
++	}
++}
+diff --git a/app/workshop/[id]/page.tsx b/app/workshop/[id]/page.tsx
+new file mode 100644
+index 0000000..502e4c5
+--- /dev/null
++++ b/app/workshop/[id]/page.tsx
+@@ -0,0 +1,31 @@
++import { notFound, redirect } from 'next/navigation'
++import { AppShell } from '@/components/app-shell'
++import { WorkshopDayDetail } from '@/components/workshop-day-detail'
++import { getCurrentUser } from '@/lib/auth'
++import { prisma } from '@/lib/prisma'
++import { getWorkshopDay, workshopDayView } from '@/lib/workshop-operations'
++
++export const dynamic = 'force-dynamic'
++
++export default async function WorkshopDayPage({ params }: { params: Promise<{ id: string }> }) {
++	const user = await getCurrentUser()
++	if (!user) redirect('/login')
++	const { id } = await params
++	const dayRecord = await getWorkshopDay(id)
++	if (!dayRecord) notFound()
++	const [products, isAdmin] = await Promise.all([
++		prisma.workshopProduct.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
++		Promise.resolve(user.role === 'ADMIN'),
++	])
++	const activeProducts = products.filter((product) => product.isActive || dayRecord.rows.some((row) => row.productId === product.id))
++	return (
++		<AppShell active="workshop">
++			<WorkshopDayDetail
++				initialDay={workshopDayView(dayRecord, user.role !== 'VIEWER')}
++				products={activeProducts.map(({ id: productId, name, isActive }) => ({ id: productId, name, isActive }))}
++				role={user.role}
++				isAdmin={isAdmin}
++			/>
++		</AppShell>
++	)
++}
+diff --git a/app/workshop/page.tsx b/app/workshop/page.tsx
+new file mode 100644
+index 0000000..c0a651c
+--- /dev/null
++++ b/app/workshop/page.tsx
+@@ -0,0 +1,77 @@
++import Link from 'next/link'
++import { redirect } from 'next/navigation'
++import { AppShell } from '@/components/app-shell'
++import { WorkshopDayCreateForm } from '@/components/workshop-day-create-form'
++import { WorkshopProductManager } from '@/components/workshop-product-manager'
++import { getCurrentUser } from '@/lib/auth'
++import { prisma } from '@/lib/prisma'
++
++export const dynamic = 'force-dynamic'
++
++const statusLabels = {
++	DRAFT: 'Черновик',
++	REVIEW_REQUIRED: 'Требуется проверка',
++	CONFIRMED: 'Подтверждена',
++	CANCELLED: 'Отменена',
++} as const
++
++function todayInMinsk() {
++	const parts = new Intl.DateTimeFormat('en-CA', {
++		timeZone: 'Europe/Minsk', year: 'numeric', month: '2-digit', day: '2-digit',
++	}).formatToParts(new Date())
++	const part = (type: 'year' | 'month' | 'day') => parts.find((item) => item.type === type)?.value ?? ''
++	return `${part('year')}-${part('month')}-${part('day')}`
++}
++
++function formatDay(date: Date) {
++	return new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' })
++		.format(new Date(`${date.toISOString().slice(0, 10)}T00:00:00.000Z`))
++}
++
++export default async function WorkshopDaysPage() {
++	const user = await getCurrentUser()
++	if (!user) redirect('/login')
++	const [days, products] = await Promise.all([
++		prisma.workshopMovementDay.findMany({
++			orderBy: { date: 'desc' },
++			include: { createdBy: { select: { name: true } }, _count: { select: { rows: true } } },
++		}),
++			user.role !== 'VIEWER'
++			? prisma.workshopProduct.findMany({
++				orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
++				include: { _count: { select: { rows: true } } },
++			})
++			: Promise.resolve([]),
++	])
++	const canCreate = user.role !== 'VIEWER'
++
++	return (
++		<AppShell active="workshop">
++			<div className="topbar">
++				<div>
++					<h1>Движение внутри цеха</h1>
++					<div className="subtitle">Производственные операции по датам. Данные не меняют складские остатки.</div>
++				</div>
++			</div>
++			{canCreate && <WorkshopDayCreateForm today={todayInMinsk()} />}
++			<section className="panel workshop-days-panel">
++				<div className="panel-head"><h2 className="panel-title">Карточки по датам</h2></div>
++				{days.length ? (
++					<div className="workshop-day-list">
++						{days.map((day) => (
++							<Link className="workshop-day-card" href={`/workshop/${day.id}`} key={day.id}>
++								<div className="workshop-day-card-main">
++									<strong>{formatDay(day.date)}</strong>
++									<span>{day._count.rows} операций · автор: {day.createdBy.name}</span>
++									<span>Изменена: {new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Minsk' }).format(day.updatedAt)}</span>
++								</div>
++								<span className={`workshop-status workshop-status-${day.status.toLowerCase()}`}>{statusLabels[day.status]}</span>
++							</Link>
++						))}
++					</div>
++				) : <p className="workshop-empty">Карточек пока нет. Создайте карточку за нужную дату.</p>}
++			</section>
++			{user.role !== 'VIEWER' && <WorkshopProductManager products={products} canManage={user.role === 'ADMIN'} />}
++		</AppShell>
++	)
++}
+diff --git a/components/app-shell.tsx b/components/app-shell.tsx
+index b8021fe..48c407c 100644
+--- a/components/app-shell.tsx
++++ b/components/app-shell.tsx
+@@ -8,14 +8,14 @@ export async function AppShell({
+ 	active,
+ }: {
+ 	children: React.ReactNode
+-	active: 'stock' | 'movement' | 'history'
++	active: 'stock' | 'movement' | 'history' | 'workshop'
+ }) {
+ 	const user = await getCurrentUser()
+ 	if (!user) redirect('/login')
+ 	return (
+ 		<div className="shell">
+ 			<ResponsiveNavigation active={active} />
+-			<main className="main">
++			<main className={`main${active === 'workshop' ? ' workshop-main' : ''}`}>
+ 				<div className="topbar">
+ 					<div>
+ 						<div className="eyebrow">Складская система</div>
+diff --git a/components/responsive-navigation.tsx b/components/responsive-navigation.tsx
+index df41cf5..25f1130 100644
+--- a/components/responsive-navigation.tsx
++++ b/components/responsive-navigation.tsx
+@@ -3,12 +3,13 @@
+ import Link from 'next/link'
+ import { usePathname } from 'next/navigation'
+ import { useEffect, useRef, useState } from 'react'
+-import { History, LayoutDashboard, Menu, PackagePlus, X } from 'lucide-react'
++import { ClipboardList, History, LayoutDashboard, Menu, PackagePlus, X } from 'lucide-react'
+ 
+ const links = [
+ 	{ href: '/', label: 'Остатки', icon: LayoutDashboard, key: 'stock' },
+ 	{ href: '/movement', label: 'Движение', icon: PackagePlus, key: 'movement' },
+ 	{ href: '/history', label: 'История операций', icon: History, key: 'history' },
++	{ href: '/workshop', label: 'Движение внутри цеха', icon: ClipboardList, key: 'workshop' },
+ ] as const
+ 
+ export function ResponsiveNavigation({ active }: { active: (typeof links)[number]['key'] }) {
+diff --git a/components/workshop-day-create-form.tsx b/components/workshop-day-create-form.tsx
+new file mode 100644
+index 0000000..ff3905a
+--- /dev/null
++++ b/components/workshop-day-create-form.tsx
+@@ -0,0 +1,57 @@
++'use client'
++
++import { useState, type FormEvent } from 'react'
++import { useRouter } from 'next/navigation'
++import { WorkshopExcelImport } from '@/components/workshop-excel-import'
++
++export function WorkshopDayCreateForm({ today }: { today: string }) {
++	const router = useRouter()
++	const [date, setDate] = useState(today)
++	const [mode, setMode] = useState<'new' | 'import'>('new')
++	const [busy, setBusy] = useState(false)
++	const [error, setError] = useState('')
++
++	async function submit(event: FormEvent<HTMLFormElement>) {
++		event.preventDefault()
++		if (busy) return
++		setBusy(true)
++		setError('')
++		try {
++			const response = await fetch('/api/workshop-days', {
++				method: 'POST',
++				headers: { 'Content-Type': 'application/json' },
++				body: JSON.stringify({ date }),
++			})
++			const data = await response.json().catch(() => null)
++			if (!response.ok) {
++				setError(data?.error ?? 'Не удалось создать карточку')
++				return
++			}
++			router.push(`/workshop/${data.day.id}`)
++			router.refresh()
++		} catch {
++			setError('Не удалось связаться с сервером')
++		} finally {
++			setBusy(false)
++		}
++	}
++
++	return (
++		<section className="workshop-card-creation">
++			<div className="workshop-import-mode" role="group" aria-label="Способ создания карточки">
++				<button className={`btn ${mode === 'new' ? '' : 'secondary'}`} type="button" aria-pressed={mode === 'new'} onClick={() => setMode('new')}>Пустая карточка</button>
++				<button className={`btn ${mode === 'import' ? '' : 'secondary'}`} type="button" aria-pressed={mode === 'import'} onClick={() => setMode('import')}>Импорт из Excel</button>
++			</div>
++			{mode === 'new' ? <form className="workshop-create-form" onSubmit={submit}>
++				<div className="field">
++					<label htmlFor="workshop-date">Дата карточки</label>
++					<input id="workshop-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
++				</div>
++				<button className="btn" type="submit" disabled={busy || !date}>
++					{busy ? 'Создаём…' : 'Создать карточку'}
++				</button>
++				{error && <p className="workshop-error" role="alert">{error}</p>}
++			</form> : <WorkshopExcelImport />}
++		</section>
++	)
++}
+diff --git a/components/workshop-day-detail.tsx b/components/workshop-day-detail.tsx
+new file mode 100644
+index 0000000..9fbe46b
+--- /dev/null
++++ b/components/workshop-day-detail.tsx
+@@ -0,0 +1,561 @@
++'use client'
++
++import Link from 'next/link'
++import { useState, type FormEvent } from 'react'
++import { useRouter } from 'next/navigation'
++import type { UserRole } from '@prisma/client'
++import type { WorkshopDayView } from '@/lib/workshop-operations'
++import { isTongueProductName } from '@/lib/workshop-product-name'
++
++type ProductOption = { id: string; name: string; isActive: boolean }
++type DayRow = WorkshopDayView['rows'][number]
++
++const statusLabels = {
++	DRAFT: 'Черновик',
++	REVIEW_REQUIRED: 'Требуется проверка',
++	CONFIRMED: 'Подтверждена',
++	CANCELLED: 'Отменена',
++} as const
++
++const auditLabels: Record<string, string> = {
++	ROW_ADDED: 'Добавлена строка',
++	ROW_UPDATED: 'Изменена строка',
++	ROW_DELETED: 'Удалена строка',
++	CONFIRMED: 'Карточка подтверждена',
++	CONFIRMED_EDIT: 'Изменена подтверждённая карточка',
++	CANCELLED: 'Карточка отменена',
++}
++
++function displayWeight(value: string | null | undefined) {
++	if (value === null || value === undefined) return '—'
++	const numeric = Number(value)
++	return Number.isFinite(numeric)
++		? numeric.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
++		: '—'
++}
++
++function displayDate(value: string) {
++	return new Intl.DateTimeFormat('ru-RU', {
++		timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric',
++	}).format(new Date(`${value}T00:00:00.000Z`))
++}
++
++function createClientRequestId() {
++	if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
++	return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
++		const random = Math.floor(Math.random() * 16)
++		return (char === 'x' ? random : (random & 0x3) | 0x8).toString(16)
++	})
++}
++
++type AuditSnapshotRow = {
++	id: string
++	rowNumber: number
++	productName: string
++	inputGross: string | null
++	tareWeight: string | null
++	injectorGross: string | null
++	injectorNet: string | null
++	massageGross: string | null
++	inputNet: string | null
++	massageNet: string | null
++}
++
++function auditRows(snapshot: unknown): AuditSnapshotRow[] {
++	if (!snapshot || typeof snapshot !== 'object' || !('rows' in snapshot) || !Array.isArray(snapshot.rows)) return []
++	return snapshot.rows.filter((row): row is AuditSnapshotRow => Boolean(row && typeof row === 'object' && 'id' in row && 'productName' in row))
++}
++
++function auditFields(row: AuditSnapshotRow) {
++	if (isTongueProductName(row.productName)) return [
++		['Чистый вход', row.inputNet],
++		['Выход массажёра', row.massageNet],
++	] as const
++	const inputNet = row.inputNet ?? (row.inputGross === null || row.tareWeight === null ? null : String(Number(row.inputGross) - Number(row.tareWeight)))
++	const injectorNet = row.injectorNet ?? (row.injectorGross === null || row.tareWeight === null ? null : String(Number(row.injectorGross) - Number(row.tareWeight)))
++	const massageNet = row.massageNet ?? (row.massageGross === null || row.tareWeight === null ? null : String(Number(row.massageGross) - Number(row.tareWeight)))
++	return [
++		['Грязный вход', row.inputGross],
++		['Тара', row.tareWeight],
++		['Чистый вход', inputNet],
++		['Показание инъектора', row.injectorGross],
++		['Чистый вес после инъектора', injectorNet],
++		['Показание массажёра', row.massageGross],
++		['Чистый вес после массажёра', massageNet],
++	] as const
++}
++
++function auditWeight(value: string | null) {
++	if (value === null) return null
++	const numeric = Number(value)
++	return Number.isFinite(numeric) ? `${numeric.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} кг` : null
++}
++
++function auditDescription(audit: WorkshopDayView['audits'][number]) {
++	const before = auditRows(audit.before)
++	const after = auditRows(audit.after)
++	const beforeById = new Map(before.map((row) => [row.id, row]))
++	const afterById = new Map(after.map((row) => [row.id, row]))
++	const added = after.filter((row) => !beforeById.has(row.id))
++	const removed = before.filter((row) => !afterById.has(row.id))
++	const changed = before.filter((row) => afterById.has(row.id) && JSON.stringify(row) !== JSON.stringify(afterById.get(row.id)))
++	const details: Array<{ label: string; value: string }> = []
++
++	if (audit.action === 'CONFIRMED') return [{ label: 'Событие', value: 'Карточка подтверждена' }]
++	if (audit.action === 'CANCELLED') return [{ label: 'Событие', value: 'Карточка отменена' }]
++	const effectiveAction = audit.action === 'CONFIRMED_EDIT'
++		? added.length ? 'ROW_ADDED' : removed.length ? 'ROW_DELETED' : 'ROW_UPDATED'
++		: audit.action
++	const row = effectiveAction === 'ROW_ADDED' ? added[0] : effectiveAction === 'ROW_DELETED' ? removed[0] : changed[0] ?? added[0] ?? removed[0]
++	if (!row) return [{ label: 'Событие', value: auditLabels[audit.action] ?? 'Изменение карточки' }]
++	if (effectiveAction !== 'ROW_UPDATED') {
++		details.push({ label: 'Продукция', value: row.productName }, { label: 'Номер операции', value: String(row.rowNumber) })
++		for (const [label, value] of auditFields(row)) {
++			const formatted = auditWeight(value)
++			if (formatted) details.push({ label, value: formatted })
++		}
++		return details
++	}
++	const oldRow = beforeById.get(row.id)!
++	if (oldRow.productName !== row.productName) details.push({ label: 'Продукция', value: `${oldRow.productName} → ${row.productName}` })
++	if (oldRow.rowNumber !== row.rowNumber) details.push({ label: 'Номер операции', value: `${oldRow.rowNumber} → ${row.rowNumber}` })
++	const oldFields = new Map(auditFields(oldRow))
++	for (const [label, value] of auditFields(row)) {
++		const previous = oldFields.get(label)
++		if (previous === value) continue
++		const from = auditWeight(previous ?? null)
++		const to = auditWeight(value)
++		if (from && to) details.push({ label, value: `${from} → ${to}` })
++		else if (to) details.push({ label, value: to })
++	}
++	return details.length ? details : [{ label: 'Изменение', value: 'Данные операции обновлены' }]
++}
++
++export function WorkshopDayDetail({
++	initialDay,
++	products,
++	role,
++	isAdmin,
++}: {
++	initialDay: WorkshopDayView
++	products: ProductOption[]
++	role: UserRole
++	isAdmin: boolean
++}) {
++	const router = useRouter()
++	const [day, setDay] = useState(initialDay)
++	const [formTarget, setFormTarget] = useState<'new' | string | null>(null)
++	const [deleteTarget, setDeleteTarget] = useState('')
++	const [deleteReason, setDeleteReason] = useState('')
++	const [cancelReason, setCancelReason] = useState('')
++	const [deleteCardDate, setDeleteCardDate] = useState('')
++	const [busyAction, setBusyAction] = useState('')
++	const [error, setError] = useState('')
++	const canEdit = role !== 'VIEWER' && (day.status === 'DRAFT' || isAdmin)
++	const canConfirm = role !== 'VIEWER' && (day.status === 'DRAFT' || day.status === 'REVIEW_REQUIRED')
++	const canCancel = isAdmin && day.status !== 'CANCELLED'
++	const isRevision = day.status === 'CONFIRMED' || day.status === 'REVIEW_REQUIRED'
++
++	function applyUpdatedDay(nextDay: WorkshopDayView) {
++		setDay(nextDay)
++		setFormTarget(null)
++		setDeleteTarget('')
++		setDeleteReason('')
++		setError('')
++		router.refresh()
++	}
++
++	async function confirmDay() {
++		if (busyAction) return
++		setBusyAction('confirm')
++		setError('')
++		try {
++			const response = await fetch(`/api/workshop-days/${day.id}/confirm`, { method: 'POST' })
++			const data = await response.json().catch(() => null)
++			if (!response.ok) {
++				setError(data?.error ?? 'Не удалось подтвердить карточку')
++				return
++			}
++			applyUpdatedDay(data.day)
++		} catch {
++			setError('Не удалось связаться с сервером')
++		} finally {
++			setBusyAction('')
++		}
++	}
++
++	async function cancelDay(event: FormEvent<HTMLFormElement>) {
++		event.preventDefault()
++		if (busyAction || !cancelReason.trim()) return
++		setBusyAction('cancel')
++		setError('')
++		try {
++			const response = await fetch(`/api/workshop-days/${day.id}/cancel`, {
++				method: 'POST',
++				headers: { 'Content-Type': 'application/json' },
++				body: JSON.stringify({ reason: cancelReason }),
++			})
++			const data = await response.json().catch(() => null)
++			if (!response.ok) {
++				setError(data?.error ?? 'Не удалось отменить карточку')
++				return
++			}
++			setCancelReason('')
++			applyUpdatedDay(data.day)
++		} catch {
++			setError('Не удалось связаться с сервером')
++		} finally {
++			setBusyAction('')
++		}
++	}
++
++	async function deleteCard(event: FormEvent<HTMLFormElement>) {
++		event.preventDefault()
++		if (busyAction || deleteCardDate !== day.date) return
++		setBusyAction('delete-card')
++		setError('')
++		try {
++			const response = await fetch(`/api/workshop-days/${day.id}`, {
++				method: 'DELETE',
++				headers: { 'Content-Type': 'application/json' },
++				body: JSON.stringify({ confirmationDate: deleteCardDate }),
++			})
++			const data = await response.json().catch(() => null)
++			if (!response.ok) {
++				setError(data?.error ?? 'Не удалось удалить карточку')
++				return
++			}
++			router.push('/workshop')
++			router.refresh()
++		} catch {
++			setError('Не удалось связаться с сервером')
++		} finally {
++			setBusyAction('')
++		}
++	}
++
++	async function deleteRow(rowId: string) {
++		if (busyAction || (isRevision && !deleteReason.trim())) return
++		setBusyAction(`delete-${rowId}`)
++		setError('')
++		try {
++			const response = await fetch(`/api/workshop-days/${day.id}/rows/${rowId}`, {
++				method: 'DELETE',
++				headers: { 'Content-Type': 'application/json' },
++				body: JSON.stringify({ reason: deleteReason }),
++			})
++			const data = await response.json().catch(() => null)
++			if (!response.ok) {
++				setError(data?.error ?? 'Не удалось удалить строку')
++				return
++			}
++			applyUpdatedDay(data.day)
++		} catch {
++			setError('Не удалось связаться с сервером')
++		} finally {
++			setBusyAction('')
++		}
++	}
++
++
++	return (
++		<>
++			<div className="topbar workshop-detail-topbar">
++				<div>
++					<Link className="workshop-back-link" href="/workshop">← Все даты</Link>
++					<h1>{displayDate(day.date)}</h1>
++					<div className="subtitle">Создал: {day.createdBy.name}{day.confirmedBy ? ` · Подтвердил: ${day.confirmedBy.name}` : ''}</div>
++				</div>
++				<div className="workshop-detail-actions">
++					<span className={`workshop-status workshop-status-${day.status.toLowerCase()}`}>{statusLabels[day.status]}</span>
++					{canEdit && <button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => setFormTarget('new')}>Добавить операцию</button>}
++					{canConfirm && <button className="btn" type="button" disabled={Boolean(busyAction)} onClick={confirmDay}>{busyAction === 'confirm' ? 'Проверяем…' : 'Подтвердить'}</button>}
++				</div>
++			</div>
++
++			{day.status === 'REVIEW_REQUIRED' && <div className="notice workshop-notice">Карточка изменена после подтверждения. Проверьте строки и подтвердите её повторно.</div>}
++			{day.status === 'CANCELLED' && <div className="notice workshop-notice">Карточка отменена. Данные доступны только для просмотра.</div>}
++			{error && <p className="workshop-error" role="alert">{error}</p>}
++
++			{formTarget && canEdit && (
++				<WorkshopRowForm
++					key={formTarget}
++					dayId={day.id}
++					row={formTarget === 'new' ? null : day.rows.find((row) => row.id === formTarget) ?? null}
++					products={products}
++					reasonRequired={isRevision}
++					busy={Boolean(busyAction)}
++					onCancel={() => setFormTarget(null)}
++						onSaved={formTarget === 'new' ? (nextDay) => { applyUpdatedDay(nextDay); router.push('/workshop'); router.refresh() } : applyUpdatedDay}
++				/>
++			)}
++
++			<section className="panel workshop-table-panel">
++				<div className="panel-head">
++					<h2 className="panel-title">Операции за день · {day.rows.length}</h2>
++				</div>
++				{day.rows.length ? (
++					<div className="table-wrap workshop-table-wrap">
++						<table className="workshop-table">
++							<thead><tr>
++								<th>Дата</th><th>№</th><th>Наименование</th><th>Грязный вес</th><th>Рикша</th>
++								<th>Чистый вход</th><th>Инъектор</th><th>Массажёр</th><th>Прирост инъектора</th>
++								<th>Убыль массажёра</th><th>Общий прирост</th>{canEdit && <th>Действия</th>}
++							</tr></thead>
++							<tbody>
++								{day.rows.map((row) => <WorkshopDataRow key={row.id} day={day} row={row} canEdit={canEdit} editing={formTarget === row.id} deleting={deleteTarget === row.id} busy={Boolean(busyAction)} onEdit={() => { setDeleteTarget(''); setFormTarget(formTarget === row.id ? null : row.id) }} onDeleteStart={() => { setFormTarget(null); setDeleteTarget(deleteTarget === row.id ? '' : row.id); setDeleteReason('') }} onDelete={() => deleteRow(row.id)} deleteReason={deleteReason} setDeleteReason={setDeleteReason} deleteRequiresReason={isRevision} />)}
++								{day.totals.map((total) => <WorkshopTotalRow key={`total-${total.productId}`} total={total} showActions={canEdit} />)}
++								<tr className="workshop-grand-total">
++									<td colSpan={5}>Всего по всем продуктам · без общего процента</td>
++									<td>{displayWeight(day.overallTotals.inputNet)}</td><td>—</td><td>{displayWeight(day.overallTotals.massageNet)}</td>
++									<td>—</td><td>—</td><td>—</td>{canEdit && <td />}
++								</tr>
++							</tbody>
++						</table>
++					</div>
++				) : <p className="workshop-empty">В карточке пока нет операций.</p>}
++					{day.rows.length > 0 && <div className="workshop-mobile-operations">
++						{day.rows.map((row) => <article className="workshop-operation-card" key={`mobile-${row.id}`}>
++							<div className="workshop-operation-card-head"><strong>Операция №{row.rowNumber}</strong><span>{row.productName}</span></div>
++							<dl className="workshop-operation-values">
++								{!isTongueProductName(row.productName) ? <>
++									<WorkshopMetric label="Грязный вход" value={row.inputGross} />
++									<WorkshopMetric label="Тара" value={row.tareWeight} />
++									<WorkshopMetric label="Чистый вход" value={row.calculated.inputNet} />
++									<WorkshopMetric label="Показание инъектора" value={row.injectorGross} />
++									<WorkshopMetric label="Чистый вес после инъектора" value={row.calculated.injectorNet} />
++									<WorkshopMetric label="Показание массажёра" value={row.massageGross} />
++									<WorkshopMetric label="Чистый вес после массажёра" value={row.calculated.massageNet} />
++									<WorkshopMetric label="Прирост после инъектора" value={row.calculated.injectorGrowthPercent} suffix="%" />
++									<WorkshopMetric label="Убыль после массажёра" value={row.calculated.massageLossPercent} suffix="%" />
++								</> : <>
++									<WorkshopMetric label="Чистый вход" value={row.calculated.inputNet} />
++									<WorkshopMetric label="Выход массажёра" value={row.calculated.massageNet} />
++								</>}
++								<WorkshopMetric label="Общий прирост" value={row.calculated.totalGrowthPercent} suffix="%" />
++							</dl>
++							{canEdit && <div className="workshop-mobile-row-actions">
++								<button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => { setDeleteTarget(''); setFormTarget(formTarget === row.id ? null : row.id) }}>{formTarget === row.id ? 'Закрыть' : 'Изменить'}</button>
++								<button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => { setFormTarget(null); setDeleteTarget(deleteTarget === row.id ? '' : row.id); setDeleteReason('') }}>{deleteTarget === row.id ? 'Скрыть' : 'Удалить'}</button>
++							</div>}
++							{deleteTarget === row.id && canEdit && <div className="workshop-mobile-delete-confirm">
++								{isRevision && <div className="field"><label htmlFor={`mobile-delete-reason-${row.id}`}>Причина изменения</label><input id={`mobile-delete-reason-${row.id}`} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} maxLength={1000} required /></div>}
++								<button className="btn danger" type="button" disabled={Boolean(busyAction) || (isRevision && !deleteReason.trim())} onClick={() => deleteRow(row.id)}>Подтвердить удаление строки</button>
++							</div>}
++						</article>)}
++					</div>}
++					{day.rows.length > 0 && <div className="workshop-mobile-totals">
++						{day.totals.map((total) => <article className="workshop-mobile-total-card" key={`mobile-total-${total.productId}`}>
++							<strong>Итого: {total.productName}</strong>
++							<dl className="workshop-operation-values">
++										{!isTongueProductName(total.productName) && <WorkshopMetric label="Грязный вход" value={total.inputGross} />}
++										{!isTongueProductName(total.productName) && <WorkshopMetric label="Тара" value={total.tareWeight} />}
++								<WorkshopMetric label="Чистый вход" value={total.inputNet} />
++								{total.injectorNet !== null && <WorkshopMetric label="Чистый вес после инъектора" value={total.injectorNet} />}
++								<WorkshopMetric label="Чистый вес после массажёра" value={total.massageNet} />
++								{total.injectorGrowthPercent !== null && <WorkshopMetric label="Прирост после инъектора" value={total.injectorGrowthPercent} suffix="%" />}
++								{total.massageLossPercent !== null && <WorkshopMetric label="Убыль после массажёра" value={total.massageLossPercent} suffix="%" />}
++								<WorkshopMetric label="Общий прирост" value={total.totalGrowthPercent} suffix="%" />
++							</dl>
++						</article>)}
++						<article className="workshop-mobile-total-card workshop-mobile-grand-total"><strong>Всего по всем продуктам</strong><dl className="workshop-operation-values"><WorkshopMetric label="Чистый вход" value={day.overallTotals.inputNet} /><WorkshopMetric label="Выход массажёра" value={day.overallTotals.massageNet} /></dl><span>Общий процент по разным продуктам не рассчитывается</span></article>
++					</div>}
++			</section>
++
++			{canCancel && (
++				<details className="workshop-cancel-section">
++					<summary>Отменить карточку</summary>
++					<form onSubmit={cancelDay}>
++						<div className="field"><label htmlFor="workshop-cancel-reason">Причина отмены</label><textarea id="workshop-cancel-reason" maxLength={1000} rows={2} value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} required /></div>
++						<button className="btn danger" type="submit" disabled={Boolean(busyAction) || !cancelReason.trim()}>{busyAction === 'cancel' ? 'Отменяем…' : 'Отменить карточку'}</button>
++					</form>
++				</details>
++			)}
++
++			{isAdmin && (
++				<details className="workshop-delete-card-section">
++					<summary>Удалить карточку</summary>
++					<p>Карточка, все её операции и история изменений будут удалены без возможности восстановления.</p>
++					<form onSubmit={deleteCard}>
++						<div className="field"><label htmlFor="workshop-delete-card-date">Для подтверждения введите дату карточки: {day.date}</label><input id="workshop-delete-card-date" type="date" value={deleteCardDate} onChange={(event) => setDeleteCardDate(event.target.value)} required /></div>
++						<button className="btn danger" type="submit" disabled={Boolean(busyAction) || deleteCardDate !== day.date}>{busyAction === 'delete-card' ? 'Удаляем…' : 'Удалить карточку и историю'}</button>
++					</form>
++				</details>
++			)}
++
++			{day.audits.length > 0 && (
++				<section className="panel workshop-audit-panel">
++					<div className="panel-head"><h2 className="panel-title">История изменений</h2></div>
++					<div className="workshop-audit-list">
++						{day.audits.map((audit) => (
++							<details className="workshop-audit-item" key={audit.id}>
++									<summary><strong>{auditLabels[audit.action] ?? 'Изменение карточки'}</strong><span>{audit.author.name} · {new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Minsk' }).format(new Date(audit.createdAt))}</span></summary>
++									{audit.reason && <p className="workshop-audit-reason">Причина: {audit.reason}</p>}
++									<dl className="workshop-audit-description">
++										{auditDescription(audit).map((item, index) => <div key={`${item.label}-${index}`}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}
++									</dl>
++							</details>
++						))}
++					</div>
++				</section>
++			)}
++		</>
++	)
++}
++
++function WorkshopDataRow({
++	day, row, canEdit, editing, deleting, busy, onEdit, onDeleteStart, onDelete, deleteReason,
++	setDeleteReason, deleteRequiresReason,
++}: {
++	day: WorkshopDayView
++	row: DayRow
++	canEdit: boolean
++	editing: boolean
++	deleting: boolean
++	busy: boolean
++	onEdit: () => void
++	onDeleteStart: () => void
++	onDelete: () => void
++	deleteReason: string
++	setDeleteReason: (value: string) => void
++	deleteRequiresReason: boolean
++}) {
++	return (
++		<>
++		<tr>
++			<td>{displayDate(day.date)}</td><td>{row.rowNumber}</td><td>{row.productName}</td>
++			<td>{!isTongueProductName(row.productName) ? displayWeight(row.inputGross) : '—'}</td>
++			<td>{!isTongueProductName(row.productName) ? displayWeight(row.tareWeight) : '—'}</td>
++			<td>{displayWeight(row.calculated.inputNet)}</td>
++			<td>{displayWeight(row.calculated.injectorNet)}</td>
++			<td>{displayWeight(row.calculated.massageNet)}</td>
++			<td>{row.calculated.injectorGrowthPercent === null ? '—' : `${row.calculated.injectorGrowthPercent}%`}</td>
++			<td>{row.calculated.massageLossPercent === null ? '—' : `${row.calculated.massageLossPercent}%`}</td>
++			<td>{row.calculated.totalGrowthPercent === null ? '—' : `${row.calculated.totalGrowthPercent}%`}</td>
++			{canEdit && <td className="workshop-row-actions">
++				<button className="btn secondary" type="button" disabled={busy} onClick={onEdit}>{editing ? 'Закрыть' : 'Изменить'}</button>
++				<button className="btn secondary" type="button" disabled={busy} onClick={onDeleteStart}>{deleting ? 'Скрыть' : 'Удалить'}</button>
++			</td>}
++		</tr>
++		{deleting && canEdit && <tr><td colSpan={12} className="workshop-delete-confirm">
++				{deleteRequiresReason && <div className="field"><label htmlFor={`delete-reason-${row.id}`}>Причина изменения</label><input id={`delete-reason-${row.id}`} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} maxLength={1000} required /></div>}
++				<button className="btn danger" type="button" disabled={busy || (deleteRequiresReason && !deleteReason.trim())} onClick={onDelete}>Подтвердить удаление строки</button>
++			</td></tr>}
++		</>
++	)
++}
++
++function WorkshopTotalRow({ total, showActions }: { total: WorkshopDayView['totals'][number]; showActions: boolean }) {
++	return (
++		<tr className="workshop-product-total">
++			<td colSpan={3}>Итого: {total.productName}</td>
++			<td>{displayWeight(total.inputGross)}</td>
++			<td>{displayWeight(total.tareWeight)}</td>
++			<td>{displayWeight(total.inputNet)}</td>
++			<td>{displayWeight(total.injectorNet)}</td>
++			<td>{displayWeight(total.massageNet)}</td>
++			<td>{total.injectorGrowthPercent === null ? '—' : `${total.injectorGrowthPercent}%`}</td>
++			<td>{total.massageLossPercent === null ? '—' : `${total.massageLossPercent}%`}</td>
++			<td>{total.totalGrowthPercent === null ? '—' : `${total.totalGrowthPercent}%`}</td>{showActions && <td />}
++		</tr>
++	)
++}
++
++function WorkshopMetric({ label, value, suffix = ' кг' }: { label: string; value: string | null; suffix?: string }) {
++	return <div><dt>{label}</dt><dd>{value === null ? '—' : `${displayWeight(value)}${suffix}`}</dd></div>
++}
++
++function WorkshopRowForm({
++	dayId, row, products, reasonRequired, busy, onCancel, onSaved,
++}: {
++	dayId: string
++	row: DayRow | null
++	products: ProductOption[]
++	reasonRequired: boolean
++	busy: boolean
++	onCancel: () => void
++	onSaved: (day: WorkshopDayView) => void
++}) {
++	const [productId, setProductId] = useState(row?.productId ?? products.find((item) => item.isActive)?.id ?? '')
++	const [inputGross, setInputGross] = useState(row?.inputGross ?? '')
++	const [tareWeight, setTareWeight] = useState(row?.tareWeight ?? '')
++	const [injectorGross, setInjectorGross] = useState(row?.injectorGross ?? '')
++	const [injectorNet, setInjectorNet] = useState(row?.injectorNet ?? '')
++	const [massageGross, setMassageGross] = useState(row?.massageGross ?? '')
++	const [inputNet, setInputNet] = useState(row?.inputNet ?? '')
++	const [massageNet, setMassageNet] = useState(row?.massageNet ?? '')
++	const [reason, setReason] = useState('')
++	const [saving, setSaving] = useState(false)
++	const [error, setError] = useState('')
++	const [clientRequestId] = useState(createClientRequestId)
++	const selectedProduct = products.find((item) => item.id === productId)
++	const isTongue = selectedProduct ? isTongueProductName(selectedProduct.name) : false
++	const directMode = Boolean(row?.inputNet)
++
++	async function submit(event: FormEvent<HTMLFormElement>) {
++		event.preventDefault()
++		if (saving || !selectedProduct || (reasonRequired && !reason.trim())) return
++		setSaving(true)
++		setError('')
++		const payload = {
++			productId,
++			...(!row ? { clientRequestId } : {}),
++			...(isTongue ? { inputNet, massageNet } : directMode
++				? { inputGross, tareWeight, inputNet, injectorNet, massageNet }
++				: { inputGross, tareWeight, injectorGross, massageGross }),
++			...(reason.trim() ? { reason: reason.trim() } : {}),
++		}
++		try {
++			const response = await fetch(row ? `/api/workshop-days/${dayId}/rows/${row.id}` : `/api/workshop-days/${dayId}/rows`, {
++				method: row ? 'PATCH' : 'POST',
++				headers: { 'Content-Type': 'application/json' },
++				body: JSON.stringify(payload),
++			})
++			const data = await response.json().catch(() => null)
++			if (!response.ok) {
++				setError(data?.error ?? 'Не удалось сохранить операцию')
++				return
++			}
++			onSaved(data.day)
++		} catch {
++			setError('Не удалось связаться с сервером')
++		} finally {
++			setSaving(false)
++		}
++	}
++
++	return (
++		<form className="form-card workshop-row-form" onSubmit={submit}>
++			<div className="workshop-row-form-head"><h2>{row ? `Операция №${row.rowNumber}` : 'Новая операция'}</h2><button className="btn secondary" type="button" onClick={onCancel}>Закрыть</button></div>
++			<div className="form-grid workshop-form-grid">
++				<div className="field full"><label htmlFor="workshop-row-product">Продукция</label><select id="workshop-row-product" value={productId} onChange={(event) => { setProductId(event.target.value); setInputGross(''); setTareWeight(''); setInjectorGross(''); setInjectorNet(''); setMassageGross(''); setInputNet(''); setMassageNet('') }} required>
++						<option value="">Выберите продукцию</option>{products.filter((item) => item.isActive || item.id === row?.productId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
++				</select></div>
++					{selectedProduct && !isTongue && directMode && <>
++					<WorkshopNumberField id="workshop-import-gross-edit" label="Грязный вход, кг" value={inputGross} onChange={setInputGross} optional />
++					<WorkshopNumberField id="workshop-import-tare-edit" label="Рикша, кг" value={tareWeight} onChange={setTareWeight} optional />
++					<WorkshopNumberField id="workshop-import-net-edit" label="Чистый вход, кг" value={inputNet} onChange={setInputNet} />
++					<WorkshopNumberField id="workshop-import-injector-edit" label="Чистый вес после инъектора, кг" value={injectorNet} onChange={setInjectorNet} optional />
++					<WorkshopNumberField id="workshop-import-massage-edit" label="Чистый вес после массажёра, кг" value={massageNet} onChange={setMassageNet} optional />
++				</>}
++					{selectedProduct && !isTongue && !directMode && <>
++					<WorkshopNumberField id="workshop-input-gross" label="Грязный вход, кг" value={inputGross} onChange={setInputGross} />
++					<WorkshopNumberField id="workshop-tare" label="Рикша, кг" value={tareWeight} onChange={setTareWeight} />
++					<WorkshopNumberField id="workshop-injector-gross" label="Показание инъектора, кг" value={injectorGross} onChange={setInjectorGross} />
++					<WorkshopNumberField id="workshop-massage-gross" label="Показание массажёра, кг" value={massageGross} onChange={setMassageGross} />
++				</>}
++					{selectedProduct && isTongue && <>
++					<WorkshopNumberField id="workshop-tongue-input" label="Чистый вход, кг" value={inputNet} onChange={setInputNet} />
++					<WorkshopNumberField id="workshop-tongue-massage" label="Чистый выход массажёра, кг" value={massageNet} onChange={setMassageNet} optional={directMode} />
++				</>}
++				{reasonRequired && <div className="field full"><label htmlFor="workshop-revision-reason">Причина изменения подтверждённой карточки</label><textarea id="workshop-revision-reason" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={1000} rows={2} required /></div>}
++			</div>
++			{error && <p className="workshop-error" role="alert">{error}</p>}
++			<div className="form-actions"><button className="btn" type="submit" disabled={saving || busy || !selectedProduct || (reasonRequired && !reason.trim())}>{saving ? 'Сохраняем…' : 'Сохранить операцию'}</button><button className="btn secondary" type="button" onClick={onCancel}>Отмена</button></div>
++		</form>
++	)
++}
++
++function WorkshopNumberField({ id, label, value, onChange, optional = false }: { id: string; label: string; value: string; onChange: (value: string) => void; optional?: boolean }) {
++	return <div className="field"><label htmlFor={id}>{label}</label><input id={id} type="number" inputMode="decimal" min="0" step="0.001" value={value} onChange={(event) => onChange(event.target.value)} required={!optional} /></div>
++}
+diff --git a/components/workshop-excel-import.tsx b/components/workshop-excel-import.tsx
+new file mode 100644
+index 0000000..c9d6fb6
+--- /dev/null
++++ b/components/workshop-excel-import.tsx
+@@ -0,0 +1,206 @@
++'use client'
++
++import { useMemo, useState, type ChangeEvent } from 'react'
++import { useRouter } from 'next/navigation'
++
++type Product = { id: string; name: string }
++type ImportRow = {
++	key: string
++	rowNumber: string
++	dateRaw: string
++	productName: string
++	productId: string
++	inputGross: string
++	tareWeight: string
++	inputNet: string
++	injectorNet: string
++	massageNet: string
++}
++type ServerRow = Omit<ImportRow, 'key' | 'rowNumber' | 'productId'> & {
++	rowNumber: number | null
++	productId: string | null
++	issues: string[]
++}
++
++const decimal = /^(?:0|[1-9]\d{0,8})(?:[.,]\d{1,3})?$/
++const cleanId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`
++
++function normalizedWeight(value: string) {
++	return value.trim().replace(',', '.')
++}
++
++export function WorkshopExcelImport() {
++	const router = useRouter()
++	const [file, setFile] = useState<File | null>(null)
++	const [rows, setRows] = useState<ImportRow[]>([])
++	const [products, setProducts] = useState<Product[]>([])
++	const [date, setDate] = useState('')
++	const [dateRaw, setDateRaw] = useState('')
++	const [previewReady, setPreviewReady] = useState(false)
++	const [busy, setBusy] = useState(false)
++	const [error, setError] = useState('')
++	const [notice, setNotice] = useState('')
++
++	const rowIssues = useMemo(() => {
++		const counts = new Map<string, number>()
++		for (const row of rows) counts.set(row.rowNumber, (counts.get(row.rowNumber) ?? 0) + 1)
++		return rows.map((row) => {
++			const issues: string[] = []
++			const number = Number(row.rowNumber)
++			if (!/^\d+$/.test(row.rowNumber) || !Number.isSafeInteger(number) || number < 1) issues.push('Укажите положительный номер операции')
++			else if ((counts.get(row.rowNumber) ?? 0) > 1) issues.push('Номер операции повторяется')
++			if (!products.some((product) => product.id === row.productId)) issues.push(`Сопоставьте продукцию «${row.productName || 'без названия'}» со справочником`)
++			if (!decimal.test(normalizedWeight(row.inputNet)) || Number(normalizedWeight(row.inputNet).replace(',', '.')) <= 0) issues.push('Укажите чистый вход больше нуля')
++			for (const [label, value] of [['Грязный вход', row.inputGross], ['Рикша', row.tareWeight], ['Инъектор', row.injectorNet], ['Массажёр', row.massageNet]]) {
++				if (value !== '' && !decimal.test(normalizedWeight(value))) issues.push(`Проверьте поле «${label}»`)
++			}
++			if (row.inputGross !== '' && row.tareWeight !== '' && decimal.test(normalizedWeight(row.inputGross)) && decimal.test(normalizedWeight(row.tareWeight)) && decimal.test(normalizedWeight(row.inputNet))) {
++				const diff = Number(normalizedWeight(row.inputGross).replace(',', '.')) - Number(normalizedWeight(row.tareWeight).replace(',', '.'))
++				if (Math.abs(diff - Number(normalizedWeight(row.inputNet).replace(',', '.'))) > 0.001) issues.push('Чистый вход не совпадает с грязным весом за вычетом рикши')
++			}
++			return issues
++		})
++	}, [rows, products])
++	const dateIssue = !/^\d{4}-\d{2}-\d{2}$/.test(date)
++	const issuesCount = rowIssues.reduce((sum, issues) => sum + issues.length, 0) + (dateIssue ? 1 : 0)
++
++	function selectFile(event: ChangeEvent<HTMLInputElement>) {
++		const selected = event.target.files?.[0] ?? null
++		setFile(selected)
++		setPreviewReady(false)
++		setRows([])
++		setError('')
++		setNotice('')
++	}
++
++	async function preview() {
++		if (!file || busy) return
++		setBusy(true)
++		setError('')
++		setNotice('')
++		try {
++			const form = new FormData()
++			form.set('file', file)
++			const response = await fetch('/api/workshop-days/import-preview', { method: 'POST', body: form })
++			const result = await response.json().catch(() => null)
++			if (!response.ok) { setError(result?.error ?? 'Не удалось прочитать файл'); return }
++			setProducts(result.products ?? [])
++			setDate(result.date ?? '')
++			setDateRaw(result.dateRaw ?? '')
++			setRows((result.operations as ServerRow[]).map((row) => ({
++				key: cleanId(),
++				rowNumber: row.rowNumber === null ? '' : String(row.rowNumber),
++				dateRaw: row.dateRaw,
++				productName: row.productName,
++				productId: row.productId ?? '',
++				inputGross: row.inputGross ?? '', tareWeight: row.tareWeight ?? '', inputNet: row.inputNet ?? '',
++				injectorNet: row.injectorNet ?? '', massageNet: row.massageNet ?? '',
++			})))
++			setPreviewReady(true)
++			setNotice(`Найдено строк: ${result.operations.length}. Проверьте дату и значения перед созданием черновика.`)
++		} catch {
++			setError('Не удалось связаться с сервером')
++		} finally { setBusy(false) }
++	}
++
++	function updateRow(key: string, field: keyof ImportRow, value: string) {
++		setRows((current) => current.map((row) => row.key === key ? { ...row, [field]: value } : row))
++	}
++
++	function changeProduct(row: ImportRow, productId: string) {
++		const product = products.find((item) => item.id === productId)
++		setRows((current) => current.map((item) => item.key === row.key ? {
++			...item,
++			productId,
++			productName: product?.name ?? item.productName,
++			...(product?.name === 'Язык' ? { inputGross: '', tareWeight: '', injectorNet: '' } : {}),
++		} : item))
++	}
++
++	function addRow() {
++		const next = rows.reduce((max, row) => Math.max(max, Number(row.rowNumber) || 0), 0) + 1
++		setRows((current) => [...current, {
++			key: cleanId(), rowNumber: String(next), dateRaw, productName: '', productId: '',
++			inputGross: '', tareWeight: '', inputNet: '', injectorNet: '', massageNet: '',
++		}])
++	}
++
++	async function save() {
++		if (busy || !previewReady || issuesCount > 0) return
++		setBusy(true)
++		setError('')
++		try {
++			const response = await fetch('/api/workshop-days/import', {
++				method: 'POST',
++				headers: { 'Content-Type': 'application/json' },
++				body: JSON.stringify({
++					date,
++					rows: rows.map((row) => ({
++						clientRequestId: cleanId(), rowNumber: Number(row.rowNumber), productId: row.productId,
++						inputGross: normalizedWeight(row.inputGross) || null,
++						tareWeight: normalizedWeight(row.tareWeight) || null,
++						inputNet: normalizedWeight(row.inputNet),
++						injectorNet: normalizedWeight(row.injectorNet) || null,
++						massageNet: normalizedWeight(row.massageNet) || null,
++					})),
++				}),
++			})
++			const result = await response.json().catch(() => null)
++			if (!response.ok) { setError(result?.error ?? 'Не удалось создать карточку'); return }
++			router.push(`/workshop/${result.day.id}`)
++			router.refresh()
++		} catch {
++			setError('Не удалось связаться с сервером. Проверьте список карточек, прежде чем повторять импорт.')
++		} finally { setBusy(false) }
++	}
++
++	return (
++		<section className="workshop-import">
++			<div className="workshop-import-upload">
++				<div className="field">
++					<label htmlFor="workshop-excel-file">Файл исходного Excel-шаблона (.xlsx), до 5 МБ</label>
++					<input id="workshop-excel-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={selectFile} />
++				</div>
++				<button className="btn secondary" type="button" disabled={!file || busy} onClick={preview}>{busy ? 'Проверяем…' : 'Проверить и показать строки'}</button>
++			</div>
++			{error && <p className="workshop-error" role="alert">{error}</p>}
++			{notice && <p className="workshop-import-notice" role="status">{notice}</p>}
++			{previewReady && <>
++				<div className="workshop-import-date field">
++					<label htmlFor="workshop-import-date">Дата дневной карточки{dateRaw ? ` · в файле: ${dateRaw}` : ''}</label>
++					<input id="workshop-import-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
++					{dateIssue && <small className="workshop-import-field-error">В файле дата указана без года. Укажите полную дату.</small>}
++				</div>
++				<div className="workshop-import-rows">
++					{rows.map((row, index) => {
++						const isTongue = products.find((product) => product.id === row.productId)?.name === 'Язык'
++						return <article className="workshop-import-row" key={row.key}>
++							<div className="workshop-import-row-head"><strong>Строка Excel · операция №{row.rowNumber || '—'} · дата в файле: {row.dateRaw || 'не указана'}</strong><button className="btn secondary" type="button" onClick={() => setRows((current) => current.filter((item) => item.key !== row.key))}>Удалить</button></div>
++							<div className="workshop-import-fields">
++								<div className="field"><label htmlFor={`import-number-${row.key}`}>№ операции</label><input id={`import-number-${row.key}`} type="number" min="1" step="1" value={row.rowNumber} onChange={(event) => updateRow(row.key, 'rowNumber', event.target.value)} /></div>
++								<div className="field workshop-import-product"><label htmlFor={`import-product-${row.key}`}>Продукция</label><select id={`import-product-${row.key}`} value={row.productId} onChange={(event) => changeProduct(row, event.target.value)}><option value="">Не сопоставлено: {row.productName || 'выберите продукцию'}</option>{products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</select></div>
++								{!isTongue && <>
++									<ImportWeightField id={`import-gross-${row.key}`} label="Грязный вход, кг" value={row.inputGross} onChange={(value) => updateRow(row.key, 'inputGross', value)} />
++									<ImportWeightField id={`import-tare-${row.key}`} label="Рикша, кг" value={row.tareWeight} onChange={(value) => updateRow(row.key, 'tareWeight', value)} />
++								</>}
++								<ImportWeightField id={`import-net-${row.key}`} label="Чистый вход, кг · обязательно" value={row.inputNet} onChange={(value) => updateRow(row.key, 'inputNet', value)} />
++								{!isTongue && <ImportWeightField id={`import-injector-${row.key}`} label="Чистый вес инъектора, кг" value={row.injectorNet} onChange={(value) => updateRow(row.key, 'injectorNet', value)} />}
++								<ImportWeightField id={`import-massage-${row.key}`} label="Чистый вес массажёра, кг" value={row.massageNet} onChange={(value) => updateRow(row.key, 'massageNet', value)} />
++							</div>
++							{rowIssues[index].length > 0 && <ul className="workshop-import-field-errors">{rowIssues[index].map((issue) => <li key={issue}>{issue}</li>)}</ul>}
++						</article>
++					})}
++				</div>
++				<div className="workshop-import-actions">
++					<button className="btn secondary" type="button" onClick={addRow}>Добавить строку</button>
++					<button className="btn" type="button" disabled={busy || issuesCount > 0 || rows.length === 0} onClick={save}>{busy ? 'Создаём черновик…' : 'Создать карточку DRAFT'}</button>
++				</div>
++				{issuesCount > 0 && <p className="workshop-import-field-error" role="status">Исправьте ошибки перед сохранением: {issuesCount}</p>}
++			</>}
++		</section>
++	)
++}
++
++function ImportWeightField({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (value: string) => void }) {
++	return <div className="field"><label htmlFor={id}>{label}</label><input id={id} type="text" inputMode="decimal" value={value} onChange={(event) => onChange(event.target.value)} /></div>
++}
+diff --git a/components/workshop-product-manager.tsx b/components/workshop-product-manager.tsx
+new file mode 100644
+index 0000000..4229162
+--- /dev/null
++++ b/components/workshop-product-manager.tsx
+@@ -0,0 +1,128 @@
++'use client'
++
++import { useState, type FormEvent } from 'react'
++import { useRouter } from 'next/navigation'
++import { isTongueProductName } from '@/lib/workshop-product-name'
++
++type WorkshopProductItem = {
++	id: string
++	name: string
++	isActive: boolean
++	sortOrder: number
++	_count: { rows: number }
++}
++
++export function WorkshopProductManager({ products, canManage }: { products: WorkshopProductItem[]; canManage: boolean }) {
++	const router = useRouter()
++	const [name, setName] = useState('')
++	const [busyId, setBusyId] = useState('')
++	const [error, setError] = useState('')
++	const [editingId, setEditingId] = useState('')
++	const [editName, setEditName] = useState('')
++
++	async function addProduct(event: FormEvent<HTMLFormElement>) {
++		event.preventDefault()
++		if (busyId) return
++		setBusyId('new')
++		setError('')
++		try {
++			const response = await fetch('/api/workshop-products', {
++				method: 'POST',
++				headers: { 'Content-Type': 'application/json' },
++				body: JSON.stringify({ name, sortOrder: products.length }),
++			})
++			const data = await response.json().catch(() => null)
++			if (!response.ok) {
++				setError(data?.error ?? 'Не удалось добавить продукцию')
++				return
++			}
++			setName('')
++			router.refresh()
++		} catch {
++			setError('Не удалось связаться с сервером')
++		} finally {
++			setBusyId('')
++		}
++	}
++
++	async function setActive(product: WorkshopProductItem) {
++		if (busyId) return
++		setBusyId(product.id)
++		setError('')
++		try {
++			const response = await fetch(`/api/workshop-products/${product.id}`, {
++				method: 'PATCH',
++				headers: { 'Content-Type': 'application/json' },
++				body: JSON.stringify({ isActive: !product.isActive }),
++			})
++			const data = await response.json().catch(() => null)
++			if (!response.ok) {
++				setError(data?.error ?? 'Не удалось изменить доступность продукции')
++				return
++			}
++			router.refresh()
++		} catch {
++			setError('Не удалось связаться с сервером')
++		} finally {
++			setBusyId('')
++		}
++	}
++
++	async function saveProduct(product: WorkshopProductItem) {
++		if (busyId || !editName.trim()) return
++		setBusyId(product.id)
++		setError('')
++		try {
++			const response = await fetch(`/api/workshop-products/${product.id}`, {
++				method: 'PATCH',
++				headers: { 'Content-Type': 'application/json' },
++				body: JSON.stringify({ name: editName }),
++			})
++			const data = await response.json().catch(() => null)
++			if (!response.ok) {
++				setError(data?.error ?? 'Не удалось изменить продукцию')
++				return
++			}
++			setEditingId('')
++			router.refresh()
++		} catch {
++			setError('Не удалось связаться с сервером')
++		} finally {
++			setBusyId('')
++		}
++	}
++
++	return (
++		<section className="panel workshop-products-panel">
++			<div className="panel-head">
++				<h2 className="panel-title">Продукция цеха</h2>
++			</div>
++				<form className="workshop-product-form" onSubmit={addProduct}>
++				<div className="field">
++					<label htmlFor="workshop-product-name">Наименование</label>
++					<input id="workshop-product-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={120} required />
++				</div>
++					<button className="btn" type="submit" disabled={!name.trim() || Boolean(busyId)}>{busyId === 'new' ? 'Добавляем…' : 'Добавить'}</button>
++			</form>
++				<p className="workshop-product-hint">Для наименования «Язык» используются чистый вход и выход массажёра. Для остальных наименований доступны показатели входа, инъектора и массажёра.</p>
++			{error && <p className="workshop-error workshop-products-error" role="alert">{error}</p>}
++			<div className="workshop-product-list">
++				{products.map((product) => (
++					<div className="workshop-product-item" key={product.id}>
++							{editingId === product.id ? <div className="workshop-product-edit">
++								<div className="field"><label htmlFor={`product-name-${product.id}`}>Наименование</label><input id={`product-name-${product.id}`} value={editName} onChange={(event) => setEditName(event.target.value)} maxLength={120} required /></div>
++								<div className="workshop-product-actions"><button className="btn" type="button" disabled={!editName.trim() || Boolean(busyId)} onClick={() => saveProduct(product)}>{busyId === product.id ? 'Сохраняем…' : 'Сохранить'}</button><button className="btn secondary" type="button" onClick={() => setEditingId('')}>Отмена</button></div>
++							</div> : <div>
++								<strong>{product.name}</strong>
++								<span>{isTongueProductName(product.name) ? 'Чистый вход и выход массажёра' : 'Вход, инъектор и массажёр'} · строк: {product._count.rows} · {product.isActive ? 'активна' : 'неактивна'}</span>
++							</div>}
++							{canManage && editingId !== product.id && <div className="workshop-product-actions">
++								<button className="btn secondary" type="button" disabled={Boolean(busyId)} onClick={() => { setEditingId(product.id); setEditName(product.name) }}>Изменить</button>
++								<button className="btn secondary" type="button" disabled={Boolean(busyId)} onClick={() => setActive(product)}>{busyId === product.id ? 'Сохраняем…' : product.isActive ? 'Выключить' : 'Включить'}</button>
++							</div>}
++					</div>
++				))}
++			</div>
++		</section>
++	)
++}
+diff --git a/lib/workshop-api.ts b/lib/workshop-api.ts
+new file mode 100644
+index 0000000..9bec2c3
+--- /dev/null
++++ b/lib/workshop-api.ts
+@@ -0,0 +1,27 @@
++import { NextResponse } from 'next/server'
++import { Prisma } from '@prisma/client'
++import { WorkshopCalculationError } from '@/lib/workshop-calculations'
++import { WorkshopOperationError } from '@/lib/workshop-operations'
++
++export function workshopErrorResponse(error: unknown) {
++	if (error instanceof WorkshopCalculationError) {
++		return NextResponse.json({ error: error.message }, { status: 400 })
++	}
++	if (error instanceof WorkshopOperationError) {
++		return NextResponse.json({ error: error.message }, { status: error.status })
++	}
++	if (error instanceof Prisma.PrismaClientKnownRequestError) {
++		if (error.code === 'P2002') return NextResponse.json({ error: 'Такая запись уже существует' }, { status: 409 })
++		if (error.code === 'P2003' || error.code === 'P2014') return NextResponse.json({ error: 'Изменение конфликтует со связанными данными' }, { status: 409 })
++		if (error.code === 'P2025') return NextResponse.json({ error: 'Запись не найдена' }, { status: 404 })
++		if (error.code === 'P2028' || error.code === 'P2034') return NextResponse.json({ error: 'Транзакция не завершена из-за конфликта. Обновите страницу и проверьте результат' }, { status: 409 })
++	}
++	return NextResponse.json({ error: 'Не удалось сохранить данные производственного учёта' }, { status: 500 })
++}
++
++export function noWorkshopAccess(user: { role: string } | null) {
++	return NextResponse.json(
++		{ error: user ? 'Нет доступа' : 'Не авторизован' },
++		{ status: user ? 403 : 401 },
++	)
++}
+diff --git a/lib/workshop-calculations.ts b/lib/workshop-calculations.ts
+new file mode 100644
+index 0000000..9cf08bf
+--- /dev/null
++++ b/lib/workshop-calculations.ts
+@@ -0,0 +1,163 @@
++import { Prisma } from '@prisma/client'
++import { isTongueProductName } from '@/lib/workshop-product-name'
++
++export class WorkshopCalculationError extends Error {
++	constructor(message: string) {
++		super(message)
++		this.name = 'WorkshopCalculationError'
++	}
++}
++
++export type WorkshopRowInput = {
++	productId: string
++	productName: string
++	inputGross?: Prisma.Decimal | string | null
++	tareWeight?: Prisma.Decimal | string | null
++	injectorGross?: Prisma.Decimal | string | null
++	injectorNet?: Prisma.Decimal | string | null
++	massageGross?: Prisma.Decimal | string | null
++	inputNet?: Prisma.Decimal | string | null
++	massageNet?: Prisma.Decimal | string | null
++}
++
++export type WorkshopRowResult = {
++	inputGross: Prisma.Decimal | null
++	tareWeight: Prisma.Decimal | null
++	inputNet: Prisma.Decimal
++	injectorGross: Prisma.Decimal | null
++	injectorNet: Prisma.Decimal | null
++	massageGross: Prisma.Decimal | null
++	massageNet: Prisma.Decimal | null
++	injectorGrowthPercent: Prisma.Decimal | null
++	massageLossPercent: Prisma.Decimal | null
++	totalGrowthPercent: Prisma.Decimal | null
++}
++
++export type WorkshopProductTotal = {
++	productId: string
++	productName: string
++	inputGross: Prisma.Decimal | null
++	tareWeight: Prisma.Decimal | null
++	inputNet: Prisma.Decimal
++	injectorNet: Prisma.Decimal | null
++	massageNet: Prisma.Decimal | null
++	injectorGrowthPercent: Prisma.Decimal | null
++	massageLossPercent: Prisma.Decimal | null
++	totalGrowthPercent: Prisma.Decimal | null
++}
++
++const zero = new Prisma.Decimal(0)
++
++function decimal(value: Prisma.Decimal | string | null | undefined, field: string) {
++	if (value === null || value === undefined || value === '') {
++		throw new WorkshopCalculationError(`Заполните поле «${field}»`)
++	}
++	try {
++		const result = new Prisma.Decimal(value)
++		if (!result.isFinite() || result.isNegative()) {
++			throw new WorkshopCalculationError(`Поле «${field}» должно быть неотрицательным числом`)
++		}
++		return result
++	} catch (error) {
++		if (error instanceof WorkshopCalculationError) throw error
++		throw new WorkshopCalculationError(`Поле «${field}» должно быть корректным числом`)
++	}
++}
++
++function positive(value: Prisma.Decimal, field: string) {
++	if (value.lte(0)) throw new WorkshopCalculationError(`Значение «${field}» должно быть больше нуля`)
++}
++
++function ratioPercent(numerator: Prisma.Decimal, denominator: Prisma.Decimal) {
++	if (denominator.lte(0)) throw new WorkshopCalculationError('Нельзя рассчитать процент: знаменатель должен быть больше нуля')
++	return numerator.div(denominator).minus(1).mul(100)
++}
++
++export function calculateWorkshopRow(row: WorkshopRowInput): WorkshopRowResult {
++	if (!row.productName.trim()) throw new WorkshopCalculationError('Выберите продукцию цеха')
++
++	if (!isTongueProductName(row.productName)) {
++		const inputGross = row.inputGross == null ? null : decimal(row.inputGross, 'Грязный вес входа')
++		const tareWeight = row.tareWeight == null ? null : decimal(row.tareWeight, 'Вес рикши')
++		const injectorGross = row.injectorGross == null ? null : decimal(row.injectorGross, 'Показание инъектора')
++		const massageGross = row.massageGross == null ? null : decimal(row.massageGross, 'Показание массажёра')
++		const inputNet = row.inputNet == null
++			? inputGross !== null && tareWeight !== null ? inputGross.minus(tareWeight) : null
++			: decimal(row.inputNet, 'Чистый вход')
++		if (inputNet === null) throw new WorkshopCalculationError('Заполните поле «Чистый вход»')
++		const injectorNet = row.injectorNet == null
++			? injectorGross !== null && tareWeight !== null ? injectorGross.minus(tareWeight) : null
++			: decimal(row.injectorNet, 'Чистый вес после инъектора')
++		const massageNet = row.massageNet == null
++			? massageGross !== null && tareWeight !== null ? massageGross.minus(tareWeight) : null
++			: decimal(row.massageNet, 'Чистый вес после массажёра')
++		positive(inputNet, 'чистый вход')
++		if (injectorNet !== null) positive(injectorNet, 'чистый выход инъектора')
++		if (massageNet?.isNegative()) {
++			throw new WorkshopCalculationError('Вес массажёра после вычета тары не может быть отрицательным')
++		}
++		return {
++			inputGross, tareWeight, inputNet,
++			injectorGross, injectorNet, massageGross, massageNet,
++			injectorGrowthPercent: injectorNet === null ? null : ratioPercent(injectorNet, inputNet),
++			massageLossPercent: injectorNet === null || massageNet === null
++				? null : injectorNet.minus(massageNet).div(injectorNet).mul(100),
++			totalGrowthPercent: massageNet === null ? null : ratioPercent(massageNet, inputNet),
++		}
++	}
++
++	const inputNet = decimal(row.inputNet, 'Чистый вход')
++	const massageNet = row.massageNet == null ? null : decimal(row.massageNet, 'Чистый выход массажёра')
++	positive(inputNet, 'чистый вход')
++	return {
++			inputGross: null, tareWeight: null, inputNet,
++		injectorGross: null, injectorNet: null, massageGross: null, massageNet,
++		injectorGrowthPercent: null, massageLossPercent: null,
++		totalGrowthPercent: massageNet === null ? null : ratioPercent(massageNet, inputNet),
++	}
++}
++
++export function calculateWorkshopTotals(rows: WorkshopRowInput[]): WorkshopProductTotal[] {
++	const groups = new Map<string, { first: WorkshopRowInput; results: WorkshopRowResult[] }>()
++	for (const row of rows) {
++		const result = calculateWorkshopRow(row)
++		const existing = groups.get(row.productId)
++		const group = existing ?? { first: row, results: [] }
++		group.results.push(result)
++		groups.set(row.productId, group)
++	}
++
++	return [...groups.values()].map(({ first, results }) => {
++		const sum = (pick: (row: WorkshopRowResult) => Prisma.Decimal | null) => {
++			const values = results.map(pick)
++			return values.some((value) => value === null) ? null : values.reduce<Prisma.Decimal>((total, value) => total.plus(value!), zero)
++		}
++		const isTongue = isTongueProductName(first.productName)
++		const inputGross = isTongue ? null : sum((row) => row.inputGross)
++		const tareWeight = isTongue ? null : sum((row) => row.tareWeight)
++		const inputNet = results.reduce((total, result) => total.plus(result.inputNet), zero)
++		const injectorNet = isTongue ? null : sum((row) => row.injectorNet)
++		const massageNet = sum((row) => row.massageNet)
++		const totalGrowthPercent = massageNet === null ? null : ratioPercent(massageNet, inputNet)
++		return {
++			productId: first.productId,
++			productName: first.productName,
++			inputGross,
++			tareWeight,
++			inputNet,
++			injectorNet,
++			massageNet,
++			injectorGrowthPercent: injectorNet ? ratioPercent(injectorNet, inputNet) : null,
++			massageLossPercent: injectorNet && massageNet ? injectorNet.minus(massageNet).div(injectorNet).mul(100) : null,
++			totalGrowthPercent,
++		}
++	})
++}
++
++export function formatWorkshopWeight(value: Prisma.Decimal | null) {
++	return value === null ? '—' : value.toFixed(2)
++}
++
++export function formatWorkshopPercent(value: Prisma.Decimal | null) {
++	return value === null ? '—' : `${value.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2)}%`
++}
+diff --git a/lib/workshop-excel-import.ts b/lib/workshop-excel-import.ts
+new file mode 100644
+index 0000000..d3cda0c
+--- /dev/null
++++ b/lib/workshop-excel-import.ts
+@@ -0,0 +1,281 @@
++import { inflateRawSync } from 'node:zlib'
++import { Prisma } from '@prisma/client'
++import { calculateWorkshopRow } from '@/lib/workshop-calculations'
++import { isTongueProductName } from '@/lib/workshop-product-name'
++
++const EXPECTED_SHEETS = ['Движение цеха', 'Расчёты']
++const EXPECTED_HEADERS = [
++	'Дата', '№', 'Наименование', 'Вход: грязный вес, кг', 'Вход: рикша, кг',
++	'Вход: чистый вес, кг', 'Инъектор: чистый вес, кг', 'Массажёр: чистый вес, кг',
++	'Прирост после инъектора, %', 'Убыль после массажёра, %', 'Общий прирост после массажёра, %',
++]
++const MAX_FILE_BYTES = 5 * 1024 * 1024
++const MAX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
++
++export type ImportedExcelOperation = {
++	rowNumber: number | null
++	dateRaw: string
++	date: string | null
++	productName: string
++	inputGross: string | null
++	tareWeight: string | null
++	inputNet: string | null
++	injectorNet: string | null
++	massageNet: string | null
++	issues: string[]
++}
++
++type ZipEntry = { name: string; method: number; compressedSize: number; size: number; offset: number }
++
++function readZip(buffer: Buffer) {
++	if (buffer.length > MAX_FILE_BYTES) throw new Error('Файл должен быть не больше 5 МБ')
++	if (buffer.length < 22) throw new Error('Файл не является корректной книгой XLSX')
++	let eocd = -1
++	for (let offset = buffer.length - 22; offset >= Math.max(0, buffer.length - 65_557); offset--) {
++		if (buffer.readUInt32LE(offset) === 0x06054b50) { eocd = offset; break }
++	}
++	if (eocd < 0) throw new Error('Файл не является корректной книгой XLSX')
++	const count = buffer.readUInt16LE(eocd + 10)
++	const centralSize = buffer.readUInt32LE(eocd + 12)
++	let cursor = buffer.readUInt32LE(eocd + 16)
++	if (count > 100 || centralSize > buffer.length || cursor + centralSize > eocd) throw new Error('Структура XLSX недопустима')
++	const entries = new Map<string, ZipEntry>()
++	let totalSize = 0
++	for (let index = 0; index < count; index++) {
++		if (buffer.readUInt32LE(cursor) !== 0x02014b50) throw new Error('Структура XLSX повреждена')
++		const flags = buffer.readUInt16LE(cursor + 8)
++		const method = buffer.readUInt16LE(cursor + 10)
++		const compressedSize = buffer.readUInt32LE(cursor + 20)
++		const size = buffer.readUInt32LE(cursor + 24)
++		const nameLength = buffer.readUInt16LE(cursor + 28)
++		const extraLength = buffer.readUInt16LE(cursor + 30)
++		const commentLength = buffer.readUInt16LE(cursor + 32)
++		const offset = buffer.readUInt32LE(cursor + 42)
++		const name = buffer.toString('utf8', cursor + 46, cursor + 46 + nameLength)
++		if ((flags & 1) !== 0 || ![0, 8].includes(method)) throw new Error('Зашифрованные и неподдерживаемые XLSX-файлы нельзя импортировать')
++		if (name.startsWith('/') || name.split('/').includes('..')) throw new Error('Недопустимый путь внутри XLSX')
++		if (size > MAX_UNCOMPRESSED_BYTES || compressedSize > MAX_FILE_BYTES) throw new Error('Слишком большой элемент внутри XLSX')
++		totalSize += size
++		if (totalSize > MAX_UNCOMPRESSED_BYTES) throw new Error('Содержимое XLSX превышает допустимый размер')
++		entries.set(name, { name, method, compressedSize, size, offset })
++		cursor += 46 + nameLength + extraLength + commentLength
++	}
++	return {
++		get(name: string) {
++			const entry = entries.get(name)
++			if (!entry) return null
++			const header = entry.offset
++			if (buffer.readUInt32LE(header) !== 0x04034b50) throw new Error('Структура XLSX повреждена')
++			const nameLength = buffer.readUInt16LE(header + 26)
++			const extraLength = buffer.readUInt16LE(header + 28)
++			const start = header + 30 + nameLength + extraLength
++			const data = buffer.subarray(start, start + entry.compressedSize)
++			const uncompressed = entry.method === 0 ? Buffer.from(data) : inflateRawSync(data, { maxOutputLength: MAX_UNCOMPRESSED_BYTES })
++			if (uncompressed.length !== entry.size) throw new Error('Размер элемента XLSX не совпадает с заголовком')
++			return uncompressed.toString('utf8')
++		},
++	}
++}
++
++function decodeXml(value: string) {
++	if (/<!DOCTYPE|<!ENTITY/i.test(value)) throw new Error('XLSX с пользовательскими XML-сущностями не поддерживается')
++	return value.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (entity, code: string) => {
++		if (code === 'amp') return '&'
++		if (code === 'lt') return '<'
++		if (code === 'gt') return '>'
++		if (code === 'quot') return '"'
++		if (code === 'apos') return "'"
++		const number = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10)
++		return Number.isFinite(number) ? String.fromCodePoint(number) : entity
++	})
++}
++
++function attr(tag: string, name: string) {
++	const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
++	return tag.match(new RegExp(`(?:^|\\s)${escaped}="([^"]*)"`))?.[1] ?? null
++}
++
++function columnIndex(reference: string) {
++	const letters = reference.match(/^[A-Z]+/i)?.[0]?.toUpperCase()
++	if (!letters) return -1
++	let result = 0
++	for (const letter of letters) result = result * 26 + letter.charCodeAt(0) - 64
++	return result - 1
++}
++
++function cellValue(xml: string, shared: string[]) {
++	const type = attr(xml.slice(0, xml.indexOf('>') + 1), 't')
++	const value = xml.match(/<v[^>]*>([\s\S]*?)<\/v>/)?.[1]
++	if (type === 'inlineStr') return decodeXml([...xml.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((match) => match[1]).join(''))
++	if (value === undefined) return ''
++	const decoded = decodeXml(value)
++	if (type === 's') return shared[Number(decoded)] ?? ''
++	if (type === 'str') return decoded
++	return decoded
++}
++
++function parseSheet(xml: string, shared: string[]) {
++	const rows = new Map<number, Map<number, string>>()
++	for (const match of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
++		const rowNumber = Number(attr(match[1], 'r'))
++		if (!Number.isInteger(rowNumber) || rowNumber < 1 || rowNumber > 1000) throw new Error('В таблице недопустимое количество строк')
++		const values = new Map<number, string>()
++		for (const cellMatch of match[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
++			const reference = attr(cellMatch[1], 'r') ?? ''
++			const index = columnIndex(reference)
++			if (index < 0 || index > 30) continue
++			const content = cellMatch[2] ?? ''
++			values.set(index, cellValue(`${cellMatch[1]}>${content}`, shared))
++		}
++		rows.set(rowNumber, values)
++	}
++	return rows
++}
++
++function workbookSheets(files: ReturnType<typeof readZip>) {
++	const workbook = files.get('xl/workbook.xml')
++	const relsXml = files.get('xl/_rels/workbook.xml.rels')
++	if (!workbook || !relsXml) throw new Error('В файле отсутствует структура книги Excel')
++	const rels = new Map<string, string>()
++	for (const match of relsXml.matchAll(/<Relationship\b([^>]*)\/?\s*>/g)) {
++		const id = attr(match[1], 'Id')
++		const target = attr(match[1], 'Target')
++		if (id && target) rels.set(id, target.replace(/^\//, '').startsWith('xl/') ? target.replace(/^\//, '') : `xl/${target.replace(/^\//, '')}`)
++	}
++	const sheets: Array<{ name: string; path: string }> = []
++	for (const match of workbook.matchAll(/<sheet\b([^>]*)\/?\s*>/g)) {
++		const name = attr(match[1], 'name')
++		const relationshipId = attr(match[1], 'r:id')
++		const path = relationshipId ? rels.get(relationshipId) : null
++		if (name && path) sheets.push({ name: decodeXml(name), path })
++	}
++	return sheets
++}
++
++function normalizeDate(raw: string) {
++	const value = raw.trim()
++	const iso = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)
++	const ru = value.match(/^(\d{1,2})[./-](\d{1,2})(?:[./-](\d{4}))?$/)
++	let year: number | null = null
++	let month: number
++	let day: number
++	if (iso) { year = Number(iso[1]); month = Number(iso[2]); day = Number(iso[3]) }
++	else if (ru) { day = Number(ru[1]); month = Number(ru[2]); year = ru[3] ? Number(ru[3]) : null }
++	else if (/^\d+(?:\.\d+)?$/.test(value)) {
++		const serial = Number(value)
++		if (serial >= 1 && serial <= 100_000) {
++			const date = new Date(Date.UTC(1899, 11, 30) + Math.floor(serial) * 86_400_000)
++			year = date.getUTCFullYear(); month = date.getUTCMonth() + 1; day = date.getUTCDate()
++		} else return null
++	} else return null
++	if (day < 1 || day > 31 || month < 1 || month > 12) return null
++	if (year === null) return null
++	const date = new Date(Date.UTC(year, month - 1, day))
++	return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
++		? `${year.toString().padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
++		: null
++}
++
++function weight(raw: string, label: string, issues: string[]) {
++	const value = raw.trim().replace(/\s/g, '').replace(',', '.')
++	if (!value || value === '—' || value === '-') return null
++	if (!/^(?:0|[1-9]\d{0,8})(?:\.\d{1,3})?$/.test(value)) {
++		issues.push(`«${label}»: некорректный вес`)
++		return value
++	}
++	return value
++}
++
++export function duplicateWorkshopOperationNumbers(operations: Array<{ rowNumber: number | null }>) {
++	const seen = new Set<number>()
++	const duplicates = new Set<number>()
++	for (const operation of operations) {
++		if (operation.rowNumber === null) continue
++		if (seen.has(operation.rowNumber)) duplicates.add(operation.rowNumber)
++		seen.add(operation.rowNumber)
++	}
++	return duplicates
++}
++
++export function parseWorkshopExcel(buffer: Buffer, catalog: Array<{ id: string; name: string }>) {
++	const files = readZip(buffer)
++	const sheets = workbookSheets(files)
++	if (sheets.length !== EXPECTED_SHEETS.length || sheets.some((sheet, index) => sheet.name !== EXPECTED_SHEETS[index])) {
++		throw new Error('Поддерживается только исходный шаблон с листами «Движение цеха» и «Расчёты»')
++	}
++	const sharedXml = files.get('xl/sharedStrings.xml') ?? ''
++	const shared = [...sharedXml.matchAll(/<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/g)].map((match) =>
++		[...match[1].matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((text) => decodeXml(text[1])).join(''),
++	)
++	const sheetXml = files.get(sheets[0].path)
++	const calcXml = files.get(sheets[1].path)
++	if (!sheetXml || !calcXml) throw new Error('Не удалось прочитать листы исходного шаблона')
++	const rows = parseSheet(sheetXml, shared)
++	const calcRows = parseSheet(calcXml, shared)
++	if (calcRows.get(1)?.get(0)?.trim() !== 'Правила расчёта') throw new Error('Лист «Расчёты» не соответствует исходному шаблону')
++	const headers = rows.get(3)
++	if (!headers || EXPECTED_HEADERS.some((header, index) => headers.get(index)?.trim() !== header)) {
++		throw new Error('Заголовки таблицы не соответствуют исходному Excel-шаблону')
++	}
++	const catalogByName = new Map(catalog.map((product) => [product.name.trim().toLocaleLowerCase('ru-RU'), product]))
++	const operations: ImportedExcelOperation[] = []
++	for (const [rowNumber, cells] of rows) {
++		if (rowNumber < 4) continue
++		const label = (cells.get(0) ?? '').trim()
++		if (!label && ![1, 2, 5].some((column) => (cells.get(column) ?? '').trim())) continue
++		if (/^(ИТОГО|Кол-во продукции)/i.test(label)) break
++		const dateRaw = label
++		const operationNumberRaw = (cells.get(1) ?? '').trim()
++		const productName = (cells.get(2) ?? '').trim()
++		const issues: string[] = []
++		const operationNumber = /^\d+$/.test(operationNumberRaw) ? Number(operationNumberRaw) : null
++		if (!dateRaw) issues.push('Не указана дата операции')
++		if (!operationNumber || !Number.isSafeInteger(operationNumber) || operationNumber < 1) issues.push('Номер операции должен быть целым положительным числом')
++		if (!productName) issues.push('Не указана продукция')
++		else if (!catalogByName.has(productName.toLocaleLowerCase('ru-RU'))) issues.push(`Продукция «${productName}» отсутствует в справочнике`)
++		const inputGross = weight(cells.get(3) ?? '', 'Грязный вход', issues)
++		const tareWeight = weight(cells.get(4) ?? '', 'Рикша', issues)
++		let inputNet = weight(cells.get(5) ?? '', 'Чистый вход', issues)
++		const injectorNet = weight(cells.get(6) ?? '', 'Чистый вес инъектора', issues)
++		const massageNet = weight(cells.get(7) ?? '', 'Чистый вес массажёра', issues)
++		if (inputNet === null && !isTongueProductName(productName) && inputGross !== null && tareWeight !== null) {
++			try {
++				inputNet = calculateWorkshopRow({
++					productId: 'excel-preview', productName, inputGross, tareWeight,
++				}).inputNet.toString()
++			} catch {
++				// The existing calculation reports invalid gross/tare combinations below as a missing clean input.
++			}
++		}
++		if (inputNet === null) issues.push('Не указан чистый вход; строка не может быть сохранена')
++		if (inputGross !== null && tareWeight !== null && inputNet !== null) {
++			const expected = new Prisma.Decimal(inputGross).minus(tareWeight)
++			if (!expected.equals(inputNet)) issues.push('Чистый вход не совпадает с грязным весом за вычетом рикши')
++		}
++		operations.push({ rowNumber: operationNumber, dateRaw, date: normalizeDate(dateRaw), productName, inputGross, tareWeight, inputNet, injectorNet, massageNet, issues })
++	}
++	if (!operations.length) throw new Error('В файле не найдены строки операций')
++	if (operations.length > 500) throw new Error('В одной карточке допускается не более 500 операций')
++	const duplicates = duplicateWorkshopOperationNumbers(operations)
++	for (const operation of operations) {
++		if (operation.rowNumber !== null && duplicates.has(operation.rowNumber)) operation.issues.push(`Номер операции ${operation.rowNumber} повторяется в файле`)
++	}
++	const dates = new Set(operations.map((operation) => operation.dateRaw))
++	if (dates.size > 1) throw new Error('В файле найдены разные даты. Создайте отдельный импорт для каждой даты')
++	return {
++		date: operations.every((operation) => operation.date && operation.date === operations[0].date) ? operations[0].date : null,
++		dateRaw: operations[0].dateRaw,
++		operations: operations.map((operation) => ({
++			...operation,
++			productId: catalogByName.get(operation.productName.toLocaleLowerCase('ru-RU'))?.id ?? null,
++		})),
++	}
++}
++
++export function assertWorkshopExcelFile(name: string, type: string, size: number) {
++	if (!name.toLocaleLowerCase('en-US').endsWith('.xlsx')) throw new Error('Выберите файл .xlsx')
++	if (type && type !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' && type !== 'application/octet-stream') {
++		throw new Error('Файл должен быть в формате XLSX')
++	}
++	if (!Number.isInteger(size) || size < 1 || size > MAX_FILE_BYTES) throw new Error('Размер XLSX должен быть от 1 байта до 5 МБ')
++}
+diff --git a/lib/workshop-operations.ts b/lib/workshop-operations.ts
+new file mode 100644
+index 0000000..e272dca
+--- /dev/null
++++ b/lib/workshop-operations.ts
+@@ -0,0 +1,271 @@
++import { Prisma } from '@prisma/client'
++import type { WorkshopMovementDayStatus, WorkshopMovementRow } from '@prisma/client'
++import { calculateWorkshopRow, calculateWorkshopTotals, type WorkshopRowInput } from '@/lib/workshop-calculations'
++import { prisma } from '@/lib/prisma'
++import { isTongueProductName } from '@/lib/workshop-product-name'
++
++export const workshopDayInclude = {
++	createdBy: { select: { id: true, name: true } },
++	confirmedBy: { select: { id: true, name: true } },
++	rows: { include: { product: true }, orderBy: { rowNumber: 'asc' } },
++	audits: { include: { author: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' } },
++} satisfies Prisma.WorkshopMovementDayInclude
++
++export type WorkshopDayRecord = Prisma.WorkshopMovementDayGetPayload<{ include: typeof workshopDayInclude }>
++export type WorkshopTx = Prisma.TransactionClient
++
++export class WorkshopOperationError extends Error {
++	constructor(message: string, readonly status: number) {
++		super(message)
++		this.name = 'WorkshopOperationError'
++	}
++}
++
++export async function lockWorkshopDay(tx: WorkshopTx, id: string) {
++	const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
++		SELECT "id" FROM "WorkshopMovementDay" WHERE "id" = ${id} FOR UPDATE
++	`)
++	if (!locked.length) return null
++	return tx.workshopMovementDay.findUnique({ where: { id }, include: workshopDayInclude })
++}
++
++export async function lockWorkshopProduct(tx: WorkshopTx, id: string) {
++	const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
++		SELECT "id" FROM "WorkshopProduct" WHERE "id" = ${id} FOR UPDATE
++	`)
++	return locked.length > 0
++}
++
++export async function getWorkshopDay(id: string) {
++	return prisma.workshopMovementDay.findUnique({ where: { id }, include: workshopDayInclude })
++}
++
++export function assertWorkshopEditor(status: WorkshopMovementDayStatus, role: string) {
++	if (role === 'VIEWER') throw new WorkshopOperationError('Нет доступа', 403)
++	if (status === 'CANCELLED') throw new WorkshopOperationError('Отменённую карточку нельзя изменять', 409)
++	if (status !== 'DRAFT' && role !== 'ADMIN') {
++		throw new WorkshopOperationError('Подтверждённую карточку может редактировать только администратор', 403)
++	}
++	if (!['DRAFT', 'REVIEW_REQUIRED', 'CONFIRMED'].includes(status)) {
++		throw new WorkshopOperationError('Недопустимый статус карточки', 409)
++	}
++}
++
++export type ParsedWorkshopRow = {
++	productId: string
++	inputGross: Prisma.Decimal | null
++	tareWeight: Prisma.Decimal | null
++	injectorGross: Prisma.Decimal | null
++	injectorNet: Prisma.Decimal | null
++	massageGross: Prisma.Decimal | null
++	inputNet: Prisma.Decimal | null
++	massageNet: Prisma.Decimal | null
++}
++
++const decimalFields = ['inputGross', 'tareWeight', 'injectorGross', 'inputNet', 'injectorNet', 'massageGross', 'massageNet'] as const
++
++export function matchesWorkshopRowRequest(
++	existing: Pick<WorkshopMovementRow, 'productId' | (typeof decimalFields)[number]>,
++	values: ParsedWorkshopRow,
++) {
++	if (existing.productId !== values.productId) return false
++	return decimalFields.every((field) => {
++		const actual = existing[field]
++		const requested = values[field]
++		return actual === null ? requested === null : requested !== null && actual.equals(requested)
++	})
++}
++
++const decimalPattern = /^(?:0|[1-9]\d{0,8})(?:\.\d{1,3})?$/
++
++function parseWeight(value: unknown, label: string) {
++	if (typeof value !== 'string' || !decimalPattern.test(value.trim())) {
++		throw new WorkshopOperationError(`Проверьте поле «${label}»: допустимо неотрицательное число до 3 знаков после запятой`, 400)
++	}
++	return new Prisma.Decimal(value.trim())
++}
++
++export function parseWorkshopRowInput(
++	body: Record<string, unknown>,
++	product: { id: string; name: string },
++): ParsedWorkshopRow {
++	const parsed: ParsedWorkshopRow = {
++		productId: product.id,
++		inputGross: null,
++		tareWeight: null,
++		injectorGross: null,
++		injectorNet: null,
++		massageGross: null,
++		inputNet: null,
++		massageNet: null,
++	}
++	let input: WorkshopRowInput
++	if (!isTongueProductName(product.name)) {
++		if (body.inputNet !== undefined) {
++			parsed.inputGross = body.inputGross == null || body.inputGross === '' ? null : parseWeight(body.inputGross, 'Грязный вес входа')
++			parsed.tareWeight = body.tareWeight == null || body.tareWeight === '' ? null : parseWeight(body.tareWeight, 'Вес рикши')
++			parsed.injectorGross = body.injectorGross == null || body.injectorGross === '' ? null : parseWeight(body.injectorGross, 'Показание инъектора')
++			parsed.injectorNet = body.injectorNet == null || body.injectorNet === '' ? null : parseWeight(body.injectorNet, 'Чистый вес после инъектора')
++			parsed.massageGross = body.massageGross == null || body.massageGross === '' ? null : parseWeight(body.massageGross, 'Показание массажёра')
++			parsed.massageNet = body.massageNet == null || body.massageNet === '' ? null : parseWeight(body.massageNet, 'Чистый вес после массажёра')
++			parsed.inputNet = parseWeight(body.inputNet, 'Чистый вход')
++			input = { ...parsed, productName: product.name }
++			if (parsed.inputGross && parsed.tareWeight && !parsed.inputGross.minus(parsed.tareWeight).equals(parsed.inputNet)) {
++				throw new WorkshopOperationError('Чистый вход не совпадает с грязным весом за вычетом рикши', 400)
++			}
++		} else {
++			if (body.injectorNet !== undefined || body.massageNet !== undefined) {
++				throw new WorkshopOperationError('Укажите чистый вход вместе с чистыми показателями', 400)
++			}
++			parsed.inputGross = parseWeight(body.inputGross, 'Грязный вес входа')
++			parsed.tareWeight = parseWeight(body.tareWeight, 'Вес рикши')
++			parsed.injectorGross = parseWeight(body.injectorGross, 'Показание инъектора')
++			parsed.massageGross = parseWeight(body.massageGross, 'Показание массажёра')
++			input = {
++				productId: product.id, productName: product.name,
++				inputGross: parsed.inputGross, tareWeight: parsed.tareWeight,
++				injectorGross: parsed.injectorGross, massageGross: parsed.massageGross,
++			}
++		}
++	} else {
++		if ((body.inputGross != null && body.inputGross !== '') || (body.tareWeight != null && body.tareWeight !== '') || (body.injectorGross != null && body.injectorGross !== '') || (body.injectorNet != null && body.injectorNet !== '') || (body.massageGross != null && body.massageGross !== '')) {
++			throw new WorkshopOperationError('Для языка указываются только чистый вход и выход массажёра', 400)
++		}
++		parsed.inputNet = parseWeight(body.inputNet, 'Чистый вход')
++		parsed.massageNet = body.massageNet == null || body.massageNet === '' ? null : parseWeight(body.massageNet, 'Чистый выход массажёра')
++		input = {
++			productId: product.id, productName: product.name,
++			inputNet: parsed.inputNet, massageNet: parsed.massageNet,
++		}
++	}
++	calculateWorkshopRow(input)
++	return parsed
++}
++
++export function workshopDaySnapshot(day: WorkshopDayRecord) {
++	return day.rows.map((row) => ({
++		id: row.id,
++		rowNumber: row.rowNumber,
++		productId: row.productId,
++		productName: row.product.name,
++		inputGross: row.inputGross?.toString() ?? null,
++		tareWeight: row.tareWeight?.toString() ?? null,
++		injectorGross: row.injectorGross?.toString() ?? null,
++		injectorNet: row.injectorNet?.toString() ?? null,
++		massageGross: row.massageGross?.toString() ?? null,
++		inputNet: row.inputNet?.toString() ?? null,
++		massageNet: row.massageNet?.toString() ?? null,
++	})) satisfies Prisma.InputJsonArray
++}
++
++export async function refreshWorkshopDayAfterMutation(
++	tx: WorkshopTx,
++	dayBefore: WorkshopDayRecord,
++	authorId: string,
++	auditAction: 'ROW_ADDED' | 'ROW_UPDATED' | 'ROW_DELETED',
++	reason?: string,
++	clientRequestId?: string,
++) {
++	let status = dayBefore.status
++	if (dayBefore.status === 'CONFIRMED') {
++		await tx.workshopMovementDay.update({
++			where: { id: dayBefore.id },
++			data: { status: 'REVIEW_REQUIRED', confirmedById: null, confirmedAt: null },
++		})
++		status = 'REVIEW_REQUIRED'
++	}
++	const after = await tx.workshopMovementDay.findUnique({ where: { id: dayBefore.id }, include: workshopDayInclude })
++	if (!after) throw new WorkshopOperationError('Карточка не найдена', 404)
++	await tx.workshopMovementAudit.create({
++		data: {
++			dayId: dayBefore.id,
++			authorId,
++			action: dayBefore.status !== 'DRAFT' ? 'CONFIRMED_EDIT' : auditAction,
++			reason,
++			clientRequestId,
++			before: { status: dayBefore.status, rows: workshopDaySnapshot(dayBefore) } as Prisma.InputJsonValue,
++			after: { status, rows: workshopDaySnapshot(after) } as Prisma.InputJsonValue,
++		},
++	})
++	return after
++}
++
++export function workshopDayView(day: WorkshopDayRecord, includeAudit = true) {
++	const inputs: WorkshopRowInput[] = day.rows.map((row) => ({
++		productId: row.productId,
++		productName: row.product.name,
++		inputGross: row.inputGross,
++		tareWeight: row.tareWeight,
++		injectorGross: row.injectorGross,
++		injectorNet: row.injectorNet,
++		massageGross: row.massageGross,
++		inputNet: row.inputNet,
++		massageNet: row.massageNet,
++	}))
++	const results = day.rows.map((row, index) => ({
++		row,
++		calculation: calculateWorkshopRow(inputs[index]),
++	}))
++	const totals = calculateWorkshopTotals(inputs)
++	const overallInputNet = totals.reduce((sum, total) => sum.plus(total.inputNet), new Prisma.Decimal(0))
++	const overallMassageNet = totals.reduce((sum, total) => sum.plus(total.massageNet ?? new Prisma.Decimal(0)), new Prisma.Decimal(0))
++	return {
++		id: day.id,
++		date: day.date.toISOString().slice(0, 10),
++		status: day.status,
++		createdAt: day.createdAt.toISOString(),
++		updatedAt: day.updatedAt.toISOString(),
++		confirmedAt: day.confirmedAt?.toISOString() ?? null,
++		createdBy: day.createdBy,
++		confirmedBy: day.confirmedBy,
++		rows: results.map(({ row, calculation }) => ({
++			id: row.id,
++			rowNumber: row.rowNumber,
++			productId: row.productId,
++			productName: row.product.name,
++			inputGross: row.inputGross?.toString() ?? null,
++			tareWeight: row.tareWeight?.toString() ?? null,
++			injectorGross: row.injectorGross?.toString() ?? null,
++			massageGross: row.massageGross?.toString() ?? null,
++			inputNet: row.inputNet?.toString() ?? null,
++			injectorNet: row.injectorNet?.toString() ?? null,
++			massageNet: row.massageNet?.toString() ?? null,
++			calculated: {
++				inputNet: calculation.inputNet.toFixed(2),
++				injectorNet: calculation.injectorNet?.toFixed(2) ?? null,
++				massageNet: calculation.massageNet?.toFixed(2) ?? null,
++				injectorGrowthPercent: calculation.injectorGrowthPercent?.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2) ?? null,
++					massageLossPercent: calculation.massageLossPercent?.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2) ?? null,
++					totalGrowthPercent: calculation.totalGrowthPercent?.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2) ?? null,
++			},
++		})),
++		totals: totals.map((total) => ({
++			productId: total.productId,
++			productName: total.productName,
++			inputGross: total.inputGross?.toFixed(2) ?? null,
++			tareWeight: total.tareWeight?.toFixed(2) ?? null,
++			inputNet: total.inputNet.toFixed(2),
++			injectorNet: total.injectorNet?.toFixed(2) ?? null,
++			massageNet: total.massageNet?.toFixed(2) ?? null,
++			injectorGrowthPercent: total.injectorGrowthPercent?.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2) ?? null,
++			massageLossPercent: total.massageLossPercent?.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2) ?? null,
++			totalGrowthPercent: total.totalGrowthPercent?.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2) ?? null,
++		})),
++		overallTotals: {
++			inputNet: overallInputNet.toFixed(2),
++			massageNet: day.rows.every((row) => results.find((result) => result.row.id === row.id)?.calculation.massageNet !== null)
++				? overallMassageNet.toFixed(2) : null,
++		},
++		audits: includeAudit ? day.audits.map((audit) => ({
++			id: audit.id,
++			action: audit.action,
++			reason: audit.reason,
++			createdAt: audit.createdAt.toISOString(),
++			author: audit.author,
++			before: audit.before,
++			after: audit.after,
++		})) : [],
++	}
++}
++
++export type WorkshopDayView = ReturnType<typeof workshopDayView>
+diff --git a/lib/workshop-product-name.ts b/lib/workshop-product-name.ts
+new file mode 100644
+index 0000000..8f4c6c9
+--- /dev/null
++++ b/lib/workshop-product-name.ts
+@@ -0,0 +1,3 @@
++export function isTongueProductName(name: string) {
++	return name.trim() === 'Язык'
++}
+diff --git a/package.json b/package.json
+index a93df92..7e93570 100644
+--- a/package.json
++++ b/package.json
+@@ -5,7 +5,7 @@
+   "scripts": {
+     "dev": "next dev",
+     "build": "prisma generate && next build",
+-    "test": "node --import tsx tests/*.test.ts",
++    "test": "for test_file in tests/*.test.ts; do node --import tsx \"$test_file\" || exit 1; done",
+     "start": "next start",
+     "lint": "next lint",
+     "db:generate": "prisma generate",
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index 7b586ec..e630164 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -45,6 +45,22 @@ enum UserRole {
+   VIEWER
+ }
+ 
++enum WorkshopMovementDayStatus {
++  DRAFT
++  REVIEW_REQUIRED
++  CONFIRMED
++  CANCELLED
++}
++
++enum WorkshopMovementAuditAction {
++  ROW_ADDED
++  ROW_UPDATED
++  ROW_DELETED
++  CONFIRMED
++  CONFIRMED_EDIT
++  CANCELLED
++}
++
+ model User {
+   id           String     @id @default(cuid())
+   name         String
+@@ -54,6 +70,9 @@ model User {
+   movements    Movement[]
+   productDeletions ProductDeletion[]
+   movementCorrectionsAuthored MovementCorrection[]
++  workshopDaysCreated WorkshopMovementDay[] @relation("WorkshopDayCreator")
++  workshopDaysConfirmed WorkshopMovementDay[] @relation("WorkshopDayConfirmer")
++  workshopAudits WorkshopMovementAudit[]
+   createdAt    DateTime   @default(now())
+ }
+ 
+@@ -121,3 +140,75 @@ model MovementCorrection {
+   @@index([createdAt])
+   @@index([authorId, createdAt])
+ }
++
++model WorkshopProduct {
++	id        String                  @id @default(cuid())
++	name      String                  @unique
++	isActive  Boolean                 @default(true)
++	sortOrder Int                     @default(0)
++	createdAt DateTime                @default(now())
++	updatedAt DateTime                @updatedAt
++	rows      WorkshopMovementRow[]
++
++  @@index([isActive, sortOrder, name])
++}
++
++model WorkshopMovementDay {
++  id            String                    @id @default(cuid())
++  date          DateTime                  @unique @db.Date
++  status        WorkshopMovementDayStatus @default(DRAFT)
++  createdById   String
++  confirmedById String?
++  createdAt     DateTime                  @default(now())
++  updatedAt     DateTime                  @updatedAt
++  confirmedAt   DateTime?
++  createdBy     User                      @relation("WorkshopDayCreator", fields: [createdById], references: [id], onDelete: Restrict)
++  confirmedBy   User?                     @relation("WorkshopDayConfirmer", fields: [confirmedById], references: [id], onDelete: Restrict)
++  rows          WorkshopMovementRow[]
++  audits        WorkshopMovementAudit[]
++
++  @@index([status, date])
++  @@index([createdById, createdAt])
++}
++
++model WorkshopMovementRow {
++  id               String                  @id @default(cuid())
++  dayId            String
++  productId        String
++  clientRequestId  String
++  rowNumber        Int
++  inputGross       Decimal?                @db.Decimal(12, 3)
++  tareWeight       Decimal?                @db.Decimal(12, 3)
++  injectorGross    Decimal?                @db.Decimal(12, 3)
++  massageGross     Decimal?                @db.Decimal(12, 3)
++  inputNet         Decimal?                @db.Decimal(12, 3)
++  injectorNet      Decimal?                @db.Decimal(12, 3)
++  massageNet       Decimal?                @db.Decimal(12, 3)
++  createdAt        DateTime                @default(now())
++  updatedAt        DateTime                @updatedAt
++  day              WorkshopMovementDay     @relation(fields: [dayId], references: [id], onDelete: Cascade)
++	product          WorkshopProduct         @relation(fields: [productId], references: [id], onDelete: Restrict)
++
++  @@unique([dayId, rowNumber])
++  @@unique([dayId, clientRequestId])
++  @@index([dayId, productId, rowNumber])
++  @@index([productId])
++}
++
++model WorkshopMovementAudit {
++  id        String                     @id @default(cuid())
++  dayId     String
++  authorId  String
++  clientRequestId String?
++  action    WorkshopMovementAuditAction
++  reason    String?
++  before    Json?
++  after     Json?
++  createdAt DateTime                   @default(now())
++  day       WorkshopMovementDay         @relation(fields: [dayId], references: [id], onDelete: Restrict)
++  author    User                       @relation(fields: [authorId], references: [id], onDelete: Restrict)
++
++  @@index([dayId, createdAt])
++  @@index([authorId, createdAt])
++  @@unique([dayId, clientRequestId])
++}
+diff --git a/tests/workshop-calculations.test.ts b/tests/workshop-calculations.test.ts
+new file mode 100644
+index 0000000..2420fb5
+--- /dev/null
++++ b/tests/workshop-calculations.test.ts
+@@ -0,0 +1,139 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { Prisma } from '@prisma/client'
++import {
++	calculateWorkshopRow,
++	calculateWorkshopTotals,
++	WorkshopCalculationError,
++} from '../lib/workshop-calculations'
++import { assertWorkshopEditor, matchesWorkshopRowRequest, parseWorkshopRowInput, WorkshopOperationError } from '../lib/workshop-operations'
++import { isTongueProductName } from '../lib/workshop-product-name'
++
++const standard = {
++	productId: 'korbanat',
++	productName: 'Корбанат (Филей)',
++	inputGross: '133',
++	tareWeight: '40',
++	injectorGross: '195',
++	massageGross: '179',
++}
++
++test('selects the language formula only for the catalog name Язык', () => {
++	assert.equal(isTongueProductName('Язык'), true)
++	assert.equal(isTongueProductName('Окорок'), false)
++	assert.equal(isTongueProductName('Язык свиной'), false)
++})
++
++test('calculates ordinary product weights and percentages with Decimal arithmetic', () => {
++	const result = calculateWorkshopRow(standard)
++	assert.equal(result.inputNet.toString(), '93')
++	assert.equal(result.injectorNet?.toString(), '155')
++	assert.equal(result.massageNet?.toString(), '139')
++	assert.equal(result.injectorGrowthPercent?.toDecimalPlaces(2).toFixed(2), '66.67')
++	assert.equal(result.massageLossPercent?.toDecimalPlaces(2).toFixed(2), '10.32')
++	assert.equal(result.totalGrowthPercent?.toDecimalPlaces(2).toFixed(2), '49.46')
++})
++
++test('calculates language from net input and massage output only', () => {
++	const result = calculateWorkshopRow({
++		productId: 'tongue', productName: 'Язык',
++		inputNet: '760', massageNet: '842',
++	})
++	assert.equal(result.inputNet.toString(), '760')
++	assert.equal(result.injectorNet, null)
++	assert.equal(result.tareWeight, null)
++	assert.equal(result.totalGrowthPercent?.toDecimalPlaces(2).toFixed(2), '10.79')
++})
++
++test('calculates group percentages from summed weights, not average row percentages', () => {
++	const rows = [
++		standard,
++		{ ...standard, inputGross: '115', tareWeight: '40', injectorGross: '171', massageGross: '158' },
++	]
++	const total = calculateWorkshopTotals(rows)[0]
++	assert.equal(total.inputNet.toString(), '168')
++	assert.equal(total.injectorNet?.toString(), '286')
++	assert.equal(total.massageNet?.toString(), '257')
++	assert.equal(total.injectorGrowthPercent?.toDecimalPlaces(2).toFixed(2), '70.24')
++	assert.equal(total.massageLossPercent?.toDecimalPlaces(2).toFixed(2), '10.14')
++	assert.equal(total.totalGrowthPercent?.toDecimalPlaces(2).toFixed(2), '52.98')
++})
++
++test('keeps percentages separated by product', () => {
++	const totals = calculateWorkshopTotals([
++		standard,
++		{ ...standard, productId: 'ham', productName: 'Окорок' },
++	])
++	assert.equal(totals.length, 2)
++	assert.deepEqual(new Set(totals.map((total) => total.productId)), new Set(['korbanat', 'ham']))
++})
++
++test('allows an ordinary row with only the required clean input without inventing zero outputs', () => {
++	const result = calculateWorkshopRow({ productId: 'ham', productName: 'Окорок', inputNet: '100' })
++	assert.equal(result.inputNet.toString(), '100')
++	assert.equal(result.injectorNet, null)
++	assert.equal(result.massageNet, null)
++	assert.equal(result.totalGrowthPercent, null)
++	const totals = calculateWorkshopTotals([{ productId: 'ham', productName: 'Окорок', inputNet: '100' }])[0]
++	assert.equal(totals.inputNet.toString(), '100')
++	assert.equal(totals.injectorNet, null)
++	assert.equal(totals.massageNet, null)
++	assert.equal(totals.totalGrowthPercent, null)
++})
++
++test('parses sparse imported ordinary rows while preserving blank indicators as null', () => {
++	const row = parseWorkshopRowInput({
++		inputGross: null, tareWeight: null, inputNet: '90', injectorNet: null, massageNet: '98',
++	}, { id: 'ham', name: 'Окорок' })
++	assert.equal(row.inputNet?.toString(), '90')
++	assert.equal(row.injectorNet, null)
++	assert.equal(row.massageNet?.toString(), '98')
++	assert.equal(row.inputGross, null)
++	assert.throws(() => parseWorkshopRowInput({ inputNet: null }, { id: 'ham', name: 'Окорок' }), /Чистый вход/)
++})
++
++test('rejects invalid raw weights and non-positive clean denominators', () => {
++	assert.throws(() => calculateWorkshopRow({ ...standard, inputGross: '-1' }), WorkshopCalculationError)
++	assert.throws(() => calculateWorkshopRow({ ...standard, tareWeight: '133' }), /чистый вход/)
++	assert.throws(() => calculateWorkshopRow({ ...standard, injectorGross: '40' }), /чистый выход инъектора/)
++	assert.throws(() => calculateWorkshopRow({ ...standard, massageGross: '39' }), /не может быть отрицательным/)
++	assert.throws(() => calculateWorkshopRow({ ...standard, inputGross: new Prisma.Decimal(0) }), /чистый вход/)
++})
++
++test('rejects zero language input instead of replacing its percentage with zero', () => {
++	assert.throws(() => calculateWorkshopRow({
++		productId: 'tongue', productName: 'Язык',
++		inputNet: '0', massageNet: '1',
++	}), /чистый вход/)
++})
++
++test('allows editors only for drafts and ADMIN for confirmed revisions', () => {
++	assert.doesNotThrow(() => assertWorkshopEditor('DRAFT', 'STOREKEEPER'))
++	assert.doesNotThrow(() => assertWorkshopEditor('CONFIRMED', 'ADMIN'))
++	assert.throws(() => assertWorkshopEditor('DRAFT', 'VIEWER'), WorkshopOperationError)
++	assert.throws(() => assertWorkshopEditor('CONFIRMED', 'STOREKEEPER'), WorkshopOperationError)
++	assert.throws(() => assertWorkshopEditor('CANCELLED', 'ADMIN'), /нельзя изменять/)
++})
++
++test('idempotency comparison accepts the same decimals and rejects a different payload', () => {
++	const stored = {
++		productId: 'korbanat',
++		inputGross: new Prisma.Decimal('133.000'),
++		tareWeight: new Prisma.Decimal('40.000'),
++		injectorGross: new Prisma.Decimal('195.000'),
++		massageGross: new Prisma.Decimal('179.000'),
++		inputNet: null,
++		injectorNet: null,
++		massageNet: null,
++	}
++	const same = {
++		...stored,
++		inputGross: new Prisma.Decimal('133'),
++		tareWeight: new Prisma.Decimal('40'),
++		injectorGross: new Prisma.Decimal('195'),
++		massageGross: new Prisma.Decimal('179'),
++	}
++	assert.equal(matchesWorkshopRowRequest(stored, same), true)
++	assert.equal(matchesWorkshopRowRequest(stored, { ...same, massageGross: new Prisma.Decimal('180') }), false)
++	assert.equal(matchesWorkshopRowRequest(stored, { ...same, productId: 'different' }), false)
++})
+diff --git a/tests/workshop-excel-import.test.ts b/tests/workshop-excel-import.test.ts
+new file mode 100644
+index 0000000..3f5ca7e
+--- /dev/null
++++ b/tests/workshop-excel-import.test.ts
+@@ -0,0 +1,56 @@
++import assert from 'node:assert/strict'
++import { readFileSync } from 'node:fs'
++import { test } from 'node:test'
++import { assertWorkshopExcelFile, duplicateWorkshopOperationNumbers, parseWorkshopExcel } from '../lib/workshop-excel-import'
++
++const template = readFileSync('reference/движение_цеха_10-12_с_языком.xlsx')
++const catalog = [
++	{ id: 'korbanat', name: 'Корбанат (Филей)' },
++	{ id: 'ham', name: 'Окорок' },
++	{ id: 'tongue', name: 'Язык' },
++]
++
++test('reads operation rows from the exact reference workbook and ignores totals', () => {
++	const result = parseWorkshopExcel(template, catalog)
++	assert.equal(result.operations.length, 13)
++	assert.equal(result.dateRaw, '10.12')
++	assert.equal(result.date, null)
++	assert.deepEqual(result.operations[0], {
++		rowNumber: 1,
++		dateRaw: '10.12',
++		date: null,
++		productName: 'Корбанат (Филей)',
++		inputGross: '133',
++		tareWeight: '40',
++		inputNet: '93',
++		injectorNet: '155',
++		massageNet: '139',
++		issues: [],
++		productId: 'korbanat',
++	})
++	const tongue = result.operations.at(-1)!
++	assert.equal(tongue.productName, 'Язык')
++	assert.equal(tongue.inputNet, '821')
++	assert.equal(tongue.injectorNet, null)
++	assert.equal(tongue.massageNet, '903')
++})
++
++test('reports product names that are missing from the catalog', () => {
++	const result = parseWorkshopExcel(template, catalog.slice(1))
++	assert.ok(result.operations[0].issues.some((issue) => issue.includes('отсутствует в справочнике')))
++})
++
++test('detects repeated operation numbers in the same card', () => {
++	assert.deepEqual([...duplicateWorkshopOperationNumbers([{ rowNumber: 1 }, { rowNumber: 2 }, { rowNumber: 1 }])], [1])
++})
++
++test('rejects non-xlsx formats and oversized files', () => {
++	assert.throws(() => assertWorkshopExcelFile('report.xls', '', 100))
++	assert.throws(() => assertWorkshopExcelFile('report.xlsx', '', 6 * 1024 * 1024))
++	assert.doesNotThrow(() => assertWorkshopExcelFile('report.xlsx', 'application/octet-stream', 100))
++})
++
++test('rejects a workbook that does not match the approved sheet structure', () => {
++	const invalid = Buffer.from('not a workbook')
++	assert.throws(() => parseWorkshopExcel(invalid, catalog), /корректной книгой XLSX/)
++})

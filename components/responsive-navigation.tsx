@@ -3,12 +3,13 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
-import { History, LayoutDashboard, Menu, PackagePlus, X } from 'lucide-react'
+import { ClipboardList, History, LayoutDashboard, Menu, PackagePlus, X } from 'lucide-react'
 
 const links = [
 	{ href: '/', label: 'Остатки', icon: LayoutDashboard, key: 'stock' },
 	{ href: '/movement', label: 'Движение', icon: PackagePlus, key: 'movement' },
 	{ href: '/history', label: 'История операций', icon: History, key: 'history' },
+	{ href: '/workshop', label: 'Движение внутри цеха', icon: ClipboardList, key: 'workshop' },
 ] as const
 
 export function ResponsiveNavigation({ active }: { active: (typeof links)[number]['key'] }) {
