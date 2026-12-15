@@ -31,6 +31,11 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
 			if (date !== parsed.data.confirmationDate) {
 				throw new WorkshopOperationError('Дата не совпадает. Карточка не удалена', 409)
 			}
+			const hasLotHistory = day.rows.some((row) => row.lotAllocations.length > 0)
+				|| day.audits.some((audit) => audit.action === 'LOT_ALLOCATION_ASSIGNED')
+			if (hasLotHistory) {
+				throw new WorkshopOperationError('Карточку с историей назначения или списания партий нельзя удалить', 409)
+			}
 			await tx.workshopMovementAudit.deleteMany({ where: { dayId: id } })
 			await tx.workshopMovementRow.deleteMany({ where: { dayId: id } })
 			await tx.workshopMovementDay.delete({ where: { id } })

@@ -32,6 +32,7 @@ enum MovementSource {
   MANUAL
   INITIAL_IMPORT
   CORRECTION
+  WORKSHOP
 }
 
 enum CorrectionAction {
@@ -59,6 +60,7 @@ enum WorkshopMovementAuditAction {
   CONFIRMED
   CONFIRMED_EDIT
   CANCELLED
+  LOT_ALLOCATION_ASSIGNED
 }
 
 model User {
@@ -88,6 +90,7 @@ model Product {
   inventoryLots InventoryLot[]
   unallocatedStock UnallocatedStock?
   workshopRows WorkshopMovementRow[]
+  workshopLotAllocations WorkshopMovementRowLotAllocation[]
 
   @@unique([name, category])
   @@index([category, isActive])
@@ -127,6 +130,7 @@ model Movement {
   inventoryLot InventoryLot? @relation("InventoryLotMovements", fields: [inventoryLotId, productId], references: [id, productId], onDelete: Restrict)
   unallocatedStock UnallocatedStock? @relation(fields: [unallocatedStockId, productId], references: [id, productId], onDelete: Restrict)
   receivedInventoryLot InventoryLot? @relation("InventoryLotReceipt")
+  workshopLotAllocation WorkshopMovementRowLotAllocation?
 
   @@index([createdAt])
   @@index([productId, createdAt])
@@ -147,6 +151,7 @@ model InventoryLot {
   product            Product    @relation(fields: [productId], references: [id], onDelete: Restrict)
   receiptMovement    Movement   @relation("InventoryLotReceipt", fields: [receiptMovementId, productId], references: [id, productId], onDelete: Restrict)
   movements          Movement[] @relation("InventoryLotMovements")
+  workshopAllocations WorkshopMovementRowLotAllocation[]
 
   @@unique([id, productId])
   @@unique([receiptMovementId, productId])
@@ -162,6 +167,7 @@ model UnallocatedStock {
   updatedAt DateTime   @updatedAt
   product   Product    @relation(fields: [productId], references: [id], onDelete: Restrict)
   movements Movement[]
+  workshopAllocations WorkshopMovementRowLotAllocation[]
 
   @@unique([id, productId])
 }
@@ -201,7 +207,7 @@ model WorkshopProductLegacy {
 
 model WorkshopMovementDay {
   id            String                    @id @default(cuid())
-  date          DateTime                  @unique @db.Date
+  date          DateTime                  @db.Date
   status        WorkshopMovementDayStatus @default(DRAFT)
   createdById   String
   confirmedById String?
@@ -213,6 +219,7 @@ model WorkshopMovementDay {
   rows          WorkshopMovementRow[]
   audits        WorkshopMovementAudit[]
 
+  @@index([date])
   @@index([status, date])
   @@index([createdById, createdAt])
 }
@@ -236,12 +243,37 @@ model WorkshopMovementRow {
   day              WorkshopMovementDay     @relation(fields: [dayId], references: [id], onDelete: Cascade)
   product          Product?                @relation(fields: [productId], references: [id], onDelete: Restrict)
   legacyProduct    WorkshopProductLegacy?  @relation(fields: [legacyProductId], references: [id], onDelete: Restrict)
+  lotAllocations   WorkshopMovementRowLotAllocation[]
 
   @@unique([dayId, rowNumber])
   @@unique([dayId, clientRequestId])
   @@index([dayId, productId, rowNumber])
   @@index([productId])
   @@index([legacyProductId])
+  @@unique([id, productId])
+}
+
+model WorkshopMovementRowLotAllocation {
+  id                String        @id @default(cuid())
+  rowId             String
+  productId         String
+  inventoryLotId    String?
+  unallocatedStockId String?
+  movementId        String?       @unique
+  quantity          Decimal       @db.Decimal(12, 3)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  row               WorkshopMovementRow @relation(fields: [rowId, productId], references: [id, productId], onDelete: Cascade)
+  product           Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+  inventoryLot      InventoryLot? @relation(fields: [inventoryLotId, productId], references: [id, productId], onDelete: Restrict)
+  unallocatedStock  UnallocatedStock? @relation(fields: [unallocatedStockId, productId], references: [id, productId], onDelete: Restrict)
+  movement          Movement?     @relation(fields: [movementId, productId], references: [id, productId], onDelete: Restrict)
+
+  @@unique([rowId, inventoryLotId])
+  @@unique([rowId, unallocatedStockId])
+  @@unique([movementId, productId])
+  @@index([productId, inventoryLotId, movementId])
+  @@index([productId, unallocatedStockId, movementId])
 }
 
 model WorkshopMovementAudit {

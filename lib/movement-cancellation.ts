@@ -5,10 +5,11 @@ import { prisma } from '@/lib/prisma'
 import { getMovementBalance, lockProductRows, MovementOperationError, withMovementWriteTransaction } from '@/lib/movement-operations'
 import { decreaseStockFromLot, increaseStockToSource } from '@/lib/inventory-lots'
 
-type CancellationInput = {
+export type CancellationInput = {
 	movementId: string
 	adminId: string
 	reason: string
+	allowWorkshop?: boolean
 }
 
 function invertMovementType(type: 'INCOME' | 'EXPENSE') {
@@ -19,10 +20,10 @@ function insufficientBalance(balance: Prisma.Decimal, unit: Unit) {
 	return `Недостаточно остатка. Доступно: ${formatQuantityWithUnit(balance.toString(), unit)}`
 }
 
-export async function createMovementCancellation(input: CancellationInput, client: Pick<PrismaClient, '$transaction'> = prisma) {
-	return withMovementWriteTransaction(async (tx) => {
-		const author = await tx.user.findUnique({ where: { id: input.adminId }, select: { role: true } })
-		if (author?.role !== 'ADMIN') throw new MovementOperationError('Нет доступа', 403)
+export async function cancelMovementInTransaction(tx: Prisma.TransactionClient, input: CancellationInput) {
+	if (!input.reason.trim()) throw new MovementOperationError('Укажите причину отмены', 400)
+	const author = await tx.user.findUnique({ where: { id: input.adminId }, select: { role: true } })
+	if (author?.role !== 'ADMIN') throw new MovementOperationError('Нет доступа', 403)
 
 		const initialMovement = await tx.movement.findUnique({
 			where: { id: input.movementId },
@@ -46,6 +47,9 @@ export async function createMovementCancellation(input: CancellationInput, clien
 		}
 		if (original.source === 'LEGACY' || original.source === 'INITIAL_IMPORT') {
 			throw new MovementOperationError('Эту операцию нельзя отменить', 409)
+		}
+		if (original.source === 'WORKSHOP' && !input.allowWorkshop) {
+			throw new MovementOperationError('Складское списание производственной карточки отменяется вместе с карточкой', 409)
 		}
 
 		const [usedAsOriginal, usedAsReversal, previousReplacement] = await Promise.all([
@@ -114,5 +118,8 @@ export async function createMovementCancellation(input: CancellationInput, clien
 				replacementMovement: true,
 			},
 		})
-	}, client)
+}
+
+export async function createMovementCancellation(input: CancellationInput, client: Pick<PrismaClient, '$transaction'> = prisma) {
+	return withMovementWriteTransaction((tx) => cancelMovementInTransaction(tx, input), client)
 }

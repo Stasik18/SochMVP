@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
-import { Prisma } from '@prisma/client'
 import { getCurrentUser } from '@/lib/auth'
 import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
 import { prisma } from '@/lib/prisma'
+import { createWorkshopDayForDate } from '@/lib/workshop-operations'
 
 const createDaySchema = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict()
 
@@ -30,12 +30,9 @@ export async function POST(request: Request) {
 		return NextResponse.json({ error: 'Укажите существующую календарную дату' }, { status: 400 })
 	}
 	try {
-		const day = await prisma.workshopMovementDay.create({ data: { date, createdById: user.id } })
+		const day = await prisma.$transaction((tx) => createWorkshopDayForDate(tx, { date, createdById: user.id }))
 		return NextResponse.json({ day }, { status: 201 })
 	} catch (error) {
-		if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-			return NextResponse.json({ error: 'Карточка за эту дату уже существует' }, { status: 409 })
-		}
 		return workshopErrorResponse(error)
 	}
 }

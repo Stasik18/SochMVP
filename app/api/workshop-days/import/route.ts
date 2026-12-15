@@ -9,6 +9,7 @@ import {
 	lockWorkshopCatalogProduct,
 	parseWorkshopRowInput,
 	refreshWorkshopDayAfterMutation,
+	createWorkshopDayForDate,
 	WorkshopOperationError,
 	workshopDayView,
 } from '@/lib/workshop-operations'
@@ -43,6 +44,8 @@ export async function POST(request: Request) {
 	}
 	const rowNumbers = rows.map((row) => row.rowNumber)
 	if (new Set(rowNumbers).size !== rowNumbers.length) return NextResponse.json({ error: 'Номера операций должны быть уникальными' }, { status: 400 })
+	const clientRequestIds = rows.map((row) => row.clientRequestId)
+	if (new Set(clientRequestIds).size !== clientRequestIds.length) return NextResponse.json({ error: 'Повторяются ключи операций импорта' }, { status: 400 })
 	const productIds = [...new Set(rows.map((row) => row.productId))].sort((a, b) => a.localeCompare(b))
 	try {
 		const result = await prisma.$transaction(async (tx) => {
@@ -57,7 +60,7 @@ export async function POST(request: Request) {
 				const values = parseWorkshopRowInput(row, product)
 				return { row, values }
 			})
-			const created = await tx.workshopMovementDay.create({ data: { date: validDate, createdById: user.id } })
+			const created = await createWorkshopDayForDate(tx, { date: validDate, createdById: user.id })
 			let current = await lockWorkshopDay(tx, created.id)
 			if (!current) throw new WorkshopOperationError('Не удалось создать дневную карточку', 500)
 			for (const { row, values } of prepared) {

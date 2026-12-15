@@ -3,10 +3,11 @@ import { z } from 'zod'
 import { getCurrentUser } from '@/lib/auth'
 import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
 import { prisma } from '@/lib/prisma'
+import { lockProductRows, withMovementWriteTransaction } from '@/lib/movement-operations'
+import { releaseWorkshopDayAllocations } from '@/lib/workshop-lot-allocations'
 import {
 	assertWorkshopEditor,
 	lockWorkshopDay,
-	lockWorkshopCatalogProduct,
 	matchesWorkshopRowRequest,
 	parseWorkshopRowInput,
 	refreshWorkshopDayAfterMutation,
@@ -31,7 +32,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 	if (!parsed.success) return NextResponse.json({ error: 'Проверьте значения операции' }, { status: 400 })
 	const { id } = await params
 	try {
-		const result = await prisma.$transaction(async (tx) => {
+		const result = await withMovementWriteTransaction(async (tx) => {
 			const before = await lockWorkshopDay(tx, id)
 			if (!before) throw new WorkshopOperationError('Карточка не найдена', 404)
 			const existing = before.rows.find((row) => row.clientRequestId === parsed.data.clientRequestId)
@@ -61,9 +62,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 			if (before.status !== 'DRAFT' && !parsed.data.reason?.trim()) {
 				throw new WorkshopOperationError('Укажите причину изменения подтверждённой карточки', 400)
 			}
-			if (!(await lockWorkshopCatalogProduct(tx, parsed.data.productId))) {
-				throw new WorkshopOperationError('Активная продукция не найдена', 404)
-			}
+			const idsToLock = [...new Set([...before.rows.flatMap((row) => row.productId ? [row.productId] : []), parsed.data.productId])]
+			const lockedProducts = await lockProductRows(tx, idsToLock)
+			if (lockedProducts.length !== idsToLock.length) throw new WorkshopOperationError('Не удалось заблокировать все товары сырья', 409)
+			if (before.status === 'CONFIRMED') await releaseWorkshopDayAllocations(tx, before, user.id, parsed.data.reason!.trim())
 			const product = await tx.product.findUnique({
 				where: { id: parsed.data.productId },
 				select: { id: true, name: true, isActive: true, category: true },
@@ -76,7 +78,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 				tx, before, user.id, 'ROW_ADDED', parsed.data.reason?.trim(), parsed.data.clientRequestId,
 			)
 			return { day, replayed: false }
-		})
+		}, prisma)
 		return NextResponse.json(
 			{ day: workshopDayView(result.day), replayed: result.replayed },
 			{ status: result.replayed ? 200 : 201 },

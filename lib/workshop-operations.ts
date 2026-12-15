@@ -8,12 +8,45 @@ import { prisma } from '@/lib/prisma'
 export const workshopDayInclude = {
 	createdBy: { select: { id: true, name: true } },
 	confirmedBy: { select: { id: true, name: true } },
-	rows: { include: { product: true, legacyProduct: true }, orderBy: { rowNumber: 'asc' } },
+	rows: {
+		include: {
+			product: true,
+			legacyProduct: true,
+			lotAllocations: {
+				include: {
+					inventoryLot: { include: { receiptMovement: { select: { createdAt: true } } } },
+					unallocatedStock: true,
+				},
+				orderBy: { createdAt: 'asc' },
+			},
+		},
+		orderBy: { rowNumber: 'asc' },
+	},
 	audits: { include: { author: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' } },
 } satisfies Prisma.WorkshopMovementDayInclude
 
 export type WorkshopDayRecord = Prisma.WorkshopMovementDayGetPayload<{ include: typeof workshopDayInclude }>
 export type WorkshopTx = Prisma.TransactionClient
+
+export async function createWorkshopDayForDate(
+	tx: Pick<WorkshopTx, 'workshopMovementDay'>,
+	input: { date: Date; createdById: string },
+) {
+	const existing = await tx.workshopMovementDay.findFirst({
+		where: { date: input.date, status: { not: 'CANCELLED' } },
+		select: { id: true },
+	})
+	if (existing) throw new WorkshopOperationError('Действующая карточка за эту дату уже существует', 409)
+	try {
+		return await tx.workshopMovementDay.create({ data: input })
+	} catch (error) {
+		// The partial PostgreSQL unique index is authoritative for concurrent requests.
+		if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+			throw new WorkshopOperationError('Действующая карточка за эту дату уже существует', 409)
+		}
+		throw error
+	}
+}
 
 export class WorkshopOperationError extends Error {
 	constructor(message: string, readonly status: number) {
@@ -161,6 +194,14 @@ export function workshopDaySnapshot(day: WorkshopDayRecord) {
 		massageGross: row.massageGross?.toString() ?? null,
 		inputNet: row.inputNet?.toString() ?? null,
 		massageNet: row.massageNet?.toString() ?? null,
+		allocations: row.lotAllocations.map((allocation) => ({
+			id: allocation.id,
+			inventoryLotId: allocation.inventoryLotId,
+			unallocatedStockId: allocation.unallocatedStockId,
+			lotNumber: allocation.inventoryLot?.number ?? null,
+			quantity: allocation.quantity.toString(),
+			movementId: allocation.movementId,
+		})),
 	})) satisfies Prisma.InputJsonArray
 }
 
@@ -244,6 +285,15 @@ export function workshopDayView(day: WorkshopDayRecord, includeAudit = true) {
 					massageLossPercent: calculation.massageLossPercent?.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2) ?? null,
 					totalGrowthPercent: calculation.totalGrowthPercent?.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2) ?? null,
 			},
+			allocations: row.lotAllocations.map((allocation) => ({
+				id: allocation.id,
+				inventoryLotId: allocation.inventoryLotId,
+				unallocatedStockId: allocation.unallocatedStockId,
+				lotNumber: allocation.inventoryLot?.number ?? null,
+				receivedAt: allocation.inventoryLot?.receiptMovement.createdAt.toISOString() ?? null,
+				quantity: allocation.quantity.toString(),
+				movementId: allocation.movementId,
+			})),
 		})),
 		totals: totals.map((total) => ({
 			productId: total.productId,

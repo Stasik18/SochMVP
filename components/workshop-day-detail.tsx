@@ -7,6 +7,7 @@ import type { UserRole } from '@prisma/client'
 import type { WorkshopDayView } from '@/lib/workshop-operations'
 import { isTongueProductName } from '@/lib/workshop-product-name'
 import { deriveWorkshopCleanWeight } from '@/lib/workshop-import-validation'
+import { WorkshopLotAllocationEditor } from '@/components/workshop-lot-allocation-editor'
 
 type ProductOption = { id: string; name: string; isActive: boolean }
 type DayRow = WorkshopDayView['rows'][number]
@@ -25,6 +26,7 @@ const auditLabels: Record<string, string> = {
 	CONFIRMED: 'Карточка подтверждена',
 	CONFIRMED_EDIT: 'Изменена подтверждённая карточка',
 	CANCELLED: 'Карточка отменена',
+	LOT_ALLOCATION_ASSIGNED: 'Назначены партии сырья',
 }
 
 function displayWeight(value: string | null | undefined) {
@@ -89,6 +91,18 @@ function auditWeight(value: string | null) {
 }
 
 function auditDescription(audit: WorkshopDayView['audits'][number]) {
+	if (audit.action === 'LOT_ALLOCATION_ASSIGNED') {
+		const describe = (snapshot: unknown) => {
+			if (!snapshot || typeof snapshot !== 'object' || !('allocations' in snapshot) || !Array.isArray(snapshot.allocations)) return 'Нет назначений'
+			const allocations = snapshot.allocations.filter((item): item is { lotNumber?: string | null; quantity: string; unallocatedStockId?: string | null } => Boolean(item && typeof item === 'object' && 'quantity' in item))
+			if (!allocations.length) return 'Нет назначений'
+			return allocations.map((item) => `${item.lotNumber ? `Партия №${item.lotNumber}` : 'Старый остаток без партии'} — ${item.quantity} кг`).join('; ')
+		}
+		return [
+			{ label: 'До изменения', value: describe(audit.before) },
+			{ label: 'После изменения', value: describe(audit.after) },
+		]
+	}
 	const before = auditRows(audit.before)
 	const after = auditRows(audit.after)
 	const beforeById = new Map(before.map((row) => [row.id, row]))
@@ -142,6 +156,7 @@ export function WorkshopDayDetail({
 	const router = useRouter()
 	const [day, setDay] = useState(initialDay)
 	const [formTarget, setFormTarget] = useState<'new' | string | null>(null)
+	const [allocationTarget, setAllocationTarget] = useState('')
 	const [deleteTarget, setDeleteTarget] = useState('')
 	const [deleteReason, setDeleteReason] = useState('')
 	const [cancelReason, setCancelReason] = useState('')
@@ -152,6 +167,14 @@ export function WorkshopDayDetail({
 	const canConfirm = role !== 'VIEWER' && (day.status === 'DRAFT' || day.status === 'REVIEW_REQUIRED')
 	const canCancel = isAdmin && day.status !== 'CANCELLED'
 	const isRevision = day.status === 'CONFIRMED' || day.status === 'REVIEW_REQUIRED'
+	const hasPostedWorkshopMovements = day.rows.some((row) => row.allocations.some((allocation) => allocation.movementId))
+	const hasLotHistory = day.rows.some((row) => row.allocations.length > 0)
+		|| day.audits.some((audit) => audit.action === 'LOT_ALLOCATION_ASSIGNED')
+	const canAssignAllocations = (row: DayRow) => Boolean(row.productId) && (
+		(day.status === 'DRAFT' && role !== 'VIEWER')
+		|| (day.status === 'REVIEW_REQUIRED' && isAdmin)
+		|| (day.status === 'CONFIRMED' && isAdmin && !hasPostedWorkshopMovements)
+	)
 
 	function applyUpdatedDay(nextDay: WorkshopDayView) {
 		setDay(nextDay)
@@ -160,6 +183,10 @@ export function WorkshopDayDetail({
 		setDeleteReason('')
 		setError('')
 		router.refresh()
+	}
+
+	function toggleAllocations(rowId: string) {
+		setAllocationTarget((current) => current === rowId ? '' : rowId)
 	}
 
 	async function confirmDay() {
@@ -283,7 +310,7 @@ export function WorkshopDayDetail({
 					reasonRequired={isRevision}
 					busy={Boolean(busyAction)}
 					onCancel={() => setFormTarget(null)}
-						onSaved={formTarget === 'new' ? (nextDay) => { applyUpdatedDay(nextDay); router.push('/workshop'); router.refresh() } : applyUpdatedDay}
+					onSaved={applyUpdatedDay}
 				/>
 			)}
 
@@ -301,7 +328,7 @@ export function WorkshopDayDetail({
 								<th>Убыль массажёра</th><th>Общий прирост</th>{canEdit && <th>Действия</th>}
 							</tr></thead>
 							<tbody>
-								{day.rows.map((row) => <WorkshopDataRow key={row.id} day={day} row={row} canEdit={canEdit} editing={formTarget === row.id} deleting={deleteTarget === row.id} busy={Boolean(busyAction)} onEdit={() => { setDeleteTarget(''); setFormTarget(formTarget === row.id ? null : row.id) }} onDeleteStart={() => { setFormTarget(null); setDeleteTarget(deleteTarget === row.id ? '' : row.id); setDeleteReason('') }} onDelete={() => deleteRow(row.id)} deleteReason={deleteReason} setDeleteReason={setDeleteReason} deleteRequiresReason={isRevision} />)}
+							{day.rows.map((row) => <WorkshopDataRow key={row.id} day={day} row={row} canEdit={canEdit} showAllocationButton={Boolean(row.productId && (row.allocations.length > 0 || canAssignAllocations(row)))} allocationsOpen={allocationTarget === row.id} onToggleAllocations={() => toggleAllocations(row.id)} editing={formTarget === row.id} deleting={deleteTarget === row.id} busy={Boolean(busyAction)} onEdit={() => { setAllocationTarget(''); setDeleteTarget(''); setFormTarget(formTarget === row.id ? null : row.id) }} onDeleteStart={() => { setAllocationTarget(''); setFormTarget(null); setDeleteTarget(deleteTarget === row.id ? '' : row.id); setDeleteReason('') }} onDelete={() => deleteRow(row.id)} deleteReason={deleteReason} setDeleteReason={setDeleteReason} deleteRequiresReason={isRevision} />)}
 								{day.totals.map((total) => <WorkshopTotalRow key={`total-${total.productId}`} total={total} showActions={canEdit} />)}
 								<tr className="workshop-grand-total">
 									<td colSpan={5}>Всего по всем продуктам · без общего процента</td>
@@ -329,9 +356,12 @@ export function WorkshopDayDetail({
 								<WorkshopMetric label="Убыль после массажёра" value={row.calculated.massageLossPercent} suffix="%" />
 								<WorkshopMetric label="Общий прирост" value={row.calculated.totalGrowthPercent} suffix="%" />
 							</dl>
-							{canEdit && <div className="workshop-mobile-row-actions">
-								<button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => { setDeleteTarget(''); setFormTarget(formTarget === row.id ? null : row.id) }}>{formTarget === row.id ? 'Закрыть' : 'Изменить'}</button>
-								<button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => { setFormTarget(null); setDeleteTarget(deleteTarget === row.id ? '' : row.id); setDeleteReason('') }}>{deleteTarget === row.id ? 'Скрыть' : 'Удалить'}</button>
+							{(canEdit || (row.productId && (row.allocations.length > 0 || canAssignAllocations(row)))) && <div className="workshop-mobile-row-actions">
+								{row.productId && (row.allocations.length > 0 || canAssignAllocations(row)) && <button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => toggleAllocations(row.id)}>{allocationTarget === row.id ? 'Скрыть партии' : 'Партии'}</button>}
+				{canEdit && <>
+									<button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => { setAllocationTarget(''); setDeleteTarget(''); setFormTarget(formTarget === row.id ? null : row.id) }}>{formTarget === row.id ? 'Закрыть' : 'Изменить'}</button>
+									<button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => { setAllocationTarget(''); setFormTarget(null); setDeleteTarget(deleteTarget === row.id ? '' : row.id); setDeleteReason('') }}>{deleteTarget === row.id ? 'Скрыть' : 'Удалить'}</button>
+				</>}
 							</div>}
 							{deleteTarget === row.id && canEdit && <div className="workshop-mobile-delete-confirm">
 								{isRevision && <div className="field"><label htmlFor={`mobile-delete-reason-${row.id}`}>Причина изменения</label><input id={`mobile-delete-reason-${row.id}`} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} maxLength={1000} required /></div>}
@@ -359,6 +389,15 @@ export function WorkshopDayDetail({
 					</div>}
 			</section>
 
+			{allocationTarget && day.rows.find((row) => row.id === allocationTarget) && <WorkshopLotAllocationEditor
+				key={allocationTarget}
+				dayId={day.id}
+				row={day.rows.find((row) => row.id === allocationTarget)!}
+				status={day.status}
+				onSaved={applyUpdatedDay}
+				onClose={() => setAllocationTarget('')}
+			/>}
+
 			{canCancel && (
 				<details className="workshop-cancel-section">
 					<summary>Отменить карточку</summary>
@@ -369,7 +408,8 @@ export function WorkshopDayDetail({
 				</details>
 			)}
 
-			{isAdmin && (
+			{isAdmin && hasLotHistory && <p className="notice workshop-notice">Карточку нельзя удалить, потому что в ней есть история назначения партий сырья.</p>}
+			{isAdmin && !hasLotHistory && (
 				<details className="workshop-delete-card-section">
 					<summary>Удалить карточку</summary>
 					<p>Карточка, все её операции и история изменений будут удалены без возможности восстановления.</p>
@@ -401,12 +441,15 @@ export function WorkshopDayDetail({
 }
 
 function WorkshopDataRow({
-	day, row, canEdit, editing, deleting, busy, onEdit, onDeleteStart, onDelete, deleteReason,
+	day, row, canEdit, showAllocationButton, allocationsOpen, onToggleAllocations, editing, deleting, busy, onEdit, onDeleteStart, onDelete, deleteReason,
 	setDeleteReason, deleteRequiresReason,
 }: {
 	day: WorkshopDayView
 	row: DayRow
 	canEdit: boolean
+	showAllocationButton: boolean
+	allocationsOpen: boolean
+	onToggleAllocations: () => void
 	editing: boolean
 	deleting: boolean
 	busy: boolean
@@ -420,7 +463,7 @@ function WorkshopDataRow({
 	return (
 		<>
 		<tr>
-			<td>{displayDate(day.date)}</td><td>{row.rowNumber}</td><td>{row.productName}</td>
+			<td>{displayDate(day.date)}</td><td>{row.rowNumber}</td><td>{row.productName}{showAllocationButton && <button className="workshop-row-lots-button" type="button" aria-expanded={allocationsOpen} onClick={onToggleAllocations}>{allocationsOpen ? 'Скрыть партии' : 'Партии'}</button>}</td>
 			<td>{displayWeight(row.inputGross)}</td>
 			<td>{displayWeight(row.tareWeight)}</td>
 			<td>{displayWeight(row.calculated.inputNet)}</td>

@@ -1606,6 +1606,46 @@ button,
 	padding: 7px 8px;
 	font-size: 11px;
 }
+.workshop-row-lots-button {
+	display: inline-flex;
+	margin-inline-start: 8px;
+	padding: 4px 8px;
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	background: var(--green-soft);
+	color: var(--green);
+	font-size: 11px;
+	font-weight: 700;
+	cursor: pointer;
+}
+.workshop-row-lots-button:focus-visible { outline: 2px solid #64a982; outline-offset: 2px; }
+.workshop-lot-allocation-panel { display: grid; gap: 14px; }
+.workshop-allocation-list { display: grid; gap: 9px; }
+.workshop-allocation-source {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 12px 14px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: #fff;
+}
+.workshop-allocation-source-info { display: grid; gap: 4px; min-width: 0; }
+.workshop-allocation-source-info strong { overflow-wrap: anywhere; }
+.workshop-allocation-source-info span { color: var(--muted); font-size: 12px; }
+.workshop-allocation-quantity { width: min(190px, 40%); flex: 0 0 min(190px, 40%); }
+.workshop-allocation-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; font-size: 13px; }
+.workshop-allocation-complete { color: var(--green); }
+.workshop-allocation-incomplete { color: #a76b14; }
+.workshop-allocation-reason { max-width: 640px; }
+.workshop-lot-allocation-panel .panel-head { align-items: flex-start; }
+.workshop-lot-allocation-panel .panel-sub { margin-top: 5px; }
+@media (max-width: 600px) {
+	.workshop-allocation-source { align-items: stretch; flex-direction: column; }
+	.workshop-allocation-quantity { width: 100%; flex-basis: auto; }
+	.workshop-allocation-summary { align-items: flex-start; flex-direction: column; }
+}
 .workshop-product-actions {
 	display: flex;
 	flex-wrap: wrap;

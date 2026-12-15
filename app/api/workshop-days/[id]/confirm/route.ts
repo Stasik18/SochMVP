@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client'
 import { getCurrentUser } from '@/lib/auth'
 import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
 import { prisma } from '@/lib/prisma'
+import { withMovementWriteTransaction } from '@/lib/movement-operations'
+import { consumeWorkshopDayAllocations } from '@/lib/workshop-lot-allocations'
 import { calculateWorkshopRow } from '@/lib/workshop-calculations'
 import {
 	lockWorkshopDay,
@@ -18,7 +20,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
 	if (!user || user.role === 'VIEWER') return noWorkshopAccess(user)
 	const { id } = await params
 	try {
-		const day = await prisma.$transaction(async (tx) => {
+		const day = await withMovementWriteTransaction(async (tx) => {
 			const before = await lockWorkshopDay(tx, id)
 			if (!before) throw new WorkshopOperationError('Карточка не найдена', 404)
 			if (before.status === 'CANCELLED') throw new WorkshopOperationError('Отменённую карточку нельзя подтвердить', 409)
@@ -39,6 +41,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
 					massageNet: row.massageNet,
 				})
 			}
+			await consumeWorkshopDayAllocations(tx, before, user.id)
 
 			const now = new Date()
 			await tx.workshopMovementDay.update({
@@ -57,7 +60,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
 				},
 			})
 			return after
-		})
+		}, prisma)
 		return NextResponse.json({ day: workshopDayView(day) })
 	} catch (error) {
 		return workshopErrorResponse(error)

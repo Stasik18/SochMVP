@@ -4,6 +4,8 @@ import { Prisma } from '@prisma/client'
 import { getCurrentUser } from '@/lib/auth'
 import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
 import { prisma } from '@/lib/prisma'
+import { withMovementWriteTransaction } from '@/lib/movement-operations'
+import { cancelWorkshopDayAllocations } from '@/lib/workshop-lot-allocations'
 import {
 	lockWorkshopDay,
 	WorkshopOperationError,
@@ -21,10 +23,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 	if (!parsed.success) return NextResponse.json({ error: 'Укажите причину отмены карточки' }, { status: 400 })
 	const { id } = await params
 	try {
-		const day = await prisma.$transaction(async (tx) => {
+		const day = await withMovementWriteTransaction(async (tx) => {
 			const before = await lockWorkshopDay(tx, id)
 			if (!before) throw new WorkshopOperationError('Карточка не найдена', 404)
 			if (before.status === 'CANCELLED') throw new WorkshopOperationError('Карточка уже отменена', 409)
+			await cancelWorkshopDayAllocations(tx, before, user.id, parsed.data.reason)
 			const afterBase = await tx.workshopMovementDay.update({ where: { id }, data: { status: 'CANCELLED' } })
 			const after = await tx.workshopMovementDay.findUnique({ where: { id: afterBase.id }, include: workshopDayInclude })
 			if (!after) throw new WorkshopOperationError('Карточка не найдена', 404)
@@ -39,7 +42,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 				},
 			})
 			return after
-		})
+		}, prisma)
 		return NextResponse.json({ day: workshopDayView(day) })
 	} catch (error) {
 		return workshopErrorResponse(error)

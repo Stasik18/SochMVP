@@ -8,7 +8,7 @@ import { getMovementTransactionFailure, withMovementWriteTransaction } from '../
 type TestMovement = {
 	id: string
 	type: 'INCOME' | 'EXPENSE' | 'ADJUSTMENT'
-	source: 'MANUAL' | 'LEGACY' | 'INITIAL_IMPORT' | 'CORRECTION'
+	source: 'MANUAL' | 'LEGACY' | 'INITIAL_IMPORT' | 'CORRECTION' | 'WORKSHOP'
 	productId: string
 	quantity: Prisma.Decimal
 	batch: string | null
@@ -210,6 +210,25 @@ test('cancellation of a lot expense restores the exact lot', async () => {
 	const record = await cancel(db.client, 'issue') as { reversalMovement: TestMovement }
 	assert.equal(record.reversalMovement.inventoryLotId, 'lot89')
 	assert.equal(db.snapshot().lots[0].remainingQuantity.toString(), '20')
+})
+
+test('workshop stock movements can only be cancelled by the workshop card transaction', async () => {
+	const db = makeDatabase({
+		movements: [
+			makeMovement('receipt', 'INCOME', 10, { inventoryLotId: 'lot-89', batch: '89' }),
+			makeMovement('workshop-issue', 'EXPENSE', 2, { source: 'WORKSHOP', inventoryLotId: 'lot-89', batch: '89' }),
+		],
+		lots: [{ id: 'lot-89', productId: 'p1', number: '89', initialQuantity: new Prisma.Decimal(10), remainingQuantity: new Prisma.Decimal(8), expiryDate: null }],
+	})
+	await assert.rejects(cancel(db.client, 'workshop-issue'), /отменяется вместе с карточкой/)
+	assert.equal(db.snapshot().corrections.length, 0)
+	const record = await createMovementCancellation({
+		movementId: 'workshop-issue', adminId: 'admin1', reason: 'Отмена карточки', allowWorkshop: true,
+	}, db.client) as { reversalMovement: TestMovement }
+	assert.equal(record.reversalMovement.type, 'INCOME')
+	assert.equal(record.reversalMovement.inventoryLotId, 'lot-89')
+	assert.equal(db.snapshot().lots[0].remainingQuantity.toString(), '10')
+	assert.equal(db.snapshot().corrections.length, 1)
 })
 
 for (const source of ['LEGACY', 'INITIAL_IMPORT'] as const) {

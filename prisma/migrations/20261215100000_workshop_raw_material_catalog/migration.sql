@@ -7,7 +7,7 @@ ALTER TABLE "WorkshopMovementRow"
 
 -- Archive names are historical labels, not a catalog key. Multiple legacy
 -- rows may therefore preserve the same name without blocking safe migration.
-DROP INDEX "WorkshopProductLegacy_name_key";
+ALTER TABLE "WorkshopProductLegacy" DROP CONSTRAINT "WorkshopProductLegacy_name_key";
 CREATE INDEX "WorkshopProductLegacy_name_idx" ON "WorkshopProductLegacy"("name");
 
 -- If an old archived name now exists in the authoritative raw-material
