@@ -16,6 +16,7 @@ import {
 
 const rowSchema = z.object({
 	productId: z.string().min(1),
+	producedProductId: z.string().min(1),
 	inputGross: z.string().optional(),
 	tareWeight: z.string().optional(),
 	injectorGross: z.string().optional(),
@@ -39,7 +40,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 			}
 			const existing = before.rows.find((row) => row.id === rowId)
 			if (!existing) throw new WorkshopOperationError('Строка не найдена', 404)
-			const idsToLock = [...new Set([...before.rows.flatMap((row) => row.productId ? [row.productId] : []), parsed.data.productId])]
+			const idsToLock = [...new Set([...before.rows.flatMap((row) => row.productId ? [row.productId] : []), parsed.data.productId, parsed.data.producedProductId])]
 			const lockedProducts = await lockProductRows(tx, idsToLock)
 			if (lockedProducts.length !== idsToLock.length) throw new WorkshopOperationError('Не удалось заблокировать все товары сырья', 409)
 			if (before.status === 'CONFIRMED') await releaseWorkshopDayAllocations(tx, before, user.id, parsed.data.reason!.trim())
@@ -49,6 +50,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 			})
 			if (!product || product.category !== 'RAW_MATERIAL' || (!product.isActive && product.id !== existing.productId)) {
 				throw new WorkshopOperationError('Активное сырьё не найдено', 404)
+			}
+			const producedProduct = await tx.product.findUnique({ where: { id: parsed.data.producedProductId }, select: { category: true, isActive: true } })
+			if (producedProduct?.category !== 'PRODUCTS' || (!producedProduct.isActive && parsed.data.producedProductId !== existing.producedProductId)) {
+				throw new WorkshopOperationError('Выберите готовую продукцию из справочника', 404)
 			}
 			const values = parseWorkshopRowInput(parsed.data, product, product.id === existing.productId ? {
 				inputNet: existing.inputNet,

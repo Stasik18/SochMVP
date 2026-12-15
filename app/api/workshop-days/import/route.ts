@@ -4,9 +4,9 @@ import { z } from 'zod'
 import { getCurrentUser } from '@/lib/auth'
 import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
 import { prisma } from '@/lib/prisma'
+import { lockProductRows } from '@/lib/movement-operations'
 import {
 	lockWorkshopDay,
-	lockWorkshopCatalogProduct,
 	parseWorkshopRowInput,
 	refreshWorkshopDayAfterMutation,
 	createWorkshopDayForDate,
@@ -21,6 +21,7 @@ const importSchema = z.object({
 		clientRequestId: z.string().uuid(),
 		rowNumber: z.number().int().positive().max(10_000),
 		productId: z.string().min(1),
+		producedProductId: z.string().min(1),
 		inputGross: weight,
 		tareWeight: weight,
 		inputNet: weight,
@@ -47,14 +48,17 @@ export async function POST(request: Request) {
 	const clientRequestIds = rows.map((row) => row.clientRequestId)
 	if (new Set(clientRequestIds).size !== clientRequestIds.length) return NextResponse.json({ error: 'Повторяются ключи операций импорта' }, { status: 400 })
 	const productIds = [...new Set(rows.map((row) => row.productId))].sort((a, b) => a.localeCompare(b))
+	const producedProductIds = [...new Set(rows.map((row) => row.producedProductId))].sort((a, b) => a.localeCompare(b))
+	const allProductIds = [...new Set([...productIds, ...producedProductIds])].sort((a, b) => a.localeCompare(b))
 	try {
 		const result = await prisma.$transaction(async (tx) => {
-			for (const productId of productIds) {
-				if (!(await lockWorkshopCatalogProduct(tx, productId))) throw new WorkshopOperationError('Продукция не найдена или деактивирована', 409)
-			}
+			const lockedProducts = await lockProductRows(tx, allProductIds)
+			if (lockedProducts.length !== allProductIds.length) throw new WorkshopOperationError('Выбранный товар не найден', 409)
 			const products = await tx.product.findMany({ where: { id: { in: productIds }, category: 'RAW_MATERIAL', isActive: true } })
 			const productById = new Map(products.map((product) => [product.id, product]))
 			if (products.length !== productIds.length) throw new WorkshopOperationError('Продукция не найдена или деактивирована', 409)
+			const producedProducts = await tx.product.findMany({ where: { id: { in: producedProductIds }, category: 'PRODUCTS', isActive: true } })
+			if (producedProducts.length !== producedProductIds.length) throw new WorkshopOperationError('Готовая продукция не найдена или деактивирована', 409)
 			const prepared = rows.map((row) => {
 				const product = productById.get(row.productId)!
 				const values = parseWorkshopRowInput(row, product)

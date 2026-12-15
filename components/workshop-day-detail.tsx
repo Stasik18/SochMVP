@@ -55,6 +55,7 @@ type AuditSnapshotRow = {
 	id: string
 	rowNumber: number
 	productName: string
+	producedProductName?: string | null
 	inputGross: string | null
 	tareWeight: string | null
 	injectorGross: string | null
@@ -121,6 +122,7 @@ function auditDescription(audit: WorkshopDayView['audits'][number]) {
 	if (!row) return [{ label: 'Событие', value: auditLabels[audit.action] ?? 'Изменение карточки' }]
 	if (effectiveAction !== 'ROW_UPDATED') {
 		details.push({ label: 'Продукция', value: row.productName }, { label: 'Номер операции', value: String(row.rowNumber) })
+		if (row.producedProductName) details.push({ label: 'Произведённая продукция', value: row.producedProductName })
 		for (const [label, value] of auditFields(row)) {
 			const formatted = auditWeight(value)
 			if (formatted) details.push({ label, value: formatted })
@@ -129,6 +131,9 @@ function auditDescription(audit: WorkshopDayView['audits'][number]) {
 	}
 	const oldRow = beforeById.get(row.id)!
 	if (oldRow.productName !== row.productName) details.push({ label: 'Продукция', value: `${oldRow.productName} → ${row.productName}` })
+	if (oldRow.producedProductName !== row.producedProductName) {
+		details.push({ label: 'Произведённая продукция', value: `${oldRow.producedProductName ?? '—'} → ${row.producedProductName ?? '—'}` })
+	}
 	if (oldRow.rowNumber !== row.rowNumber) details.push({ label: 'Номер операции', value: `${oldRow.rowNumber} → ${row.rowNumber}` })
 	const oldFields = new Map(auditFields(oldRow))
 	for (const [label, value] of auditFields(row)) {
@@ -145,11 +150,13 @@ function auditDescription(audit: WorkshopDayView['audits'][number]) {
 export function WorkshopDayDetail({
 	initialDay,
 	products,
+	producedProducts,
 	role,
 	isAdmin,
 }: {
 	initialDay: WorkshopDayView
 	products: ProductOption[]
+	producedProducts: ProductOption[]
 	role: UserRole
 	isAdmin: boolean
 }) {
@@ -292,6 +299,7 @@ export function WorkshopDayDetail({
 				</div>
 				<div className="workshop-detail-actions">
 					<span className={`workshop-status workshop-status-${day.status.toLowerCase()}`}>{statusLabels[day.status]}</span>
+					<a className="btn secondary" href={`/api/workshop-days/${day.id}/export`}>Экспорт Excel</a>
 					{canEdit && <button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => setFormTarget('new')}>Добавить операцию</button>}
 					{canConfirm && <button className="btn" type="button" disabled={Boolean(busyAction)} onClick={confirmDay}>{busyAction === 'confirm' ? 'Проверяем…' : 'Подтвердить'}</button>}
 				</div>
@@ -307,6 +315,7 @@ export function WorkshopDayDetail({
 					dayId={day.id}
 					row={formTarget === 'new' ? null : day.rows.find((row) => row.id === formTarget) ?? null}
 					products={products}
+					producedProducts={producedProducts}
 					reasonRequired={isRevision}
 					busy={Boolean(busyAction)}
 					onCancel={() => setFormTarget(null)}
@@ -341,7 +350,7 @@ export function WorkshopDayDetail({
 				) : <p className="workshop-empty">В карточке пока нет операций.</p>}
 					{day.rows.length > 0 && <div className="workshop-mobile-operations">
 						{day.rows.map((row) => <article className="workshop-operation-card" key={`mobile-${row.id}`}>
-							<div className="workshop-operation-card-head"><strong>Операция №{row.rowNumber}</strong><span>{row.productName}</span></div>
+							<div className="workshop-operation-card-head"><strong>Операция №{row.rowNumber}</strong><span>{row.productName}</span><span>Произведено: {row.producedProductName ?? '—'}</span></div>
 							<dl className="workshop-operation-values">
 								<WorkshopMetric label="Грязный вход" value={row.inputGross} />
 								<WorkshopMetric label="Рикша" value={row.tareWeight} />
@@ -463,7 +472,7 @@ function WorkshopDataRow({
 	return (
 		<>
 		<tr>
-			<td>{displayDate(day.date)}</td><td>{row.rowNumber}</td><td>{row.productName}{showAllocationButton && <button className="workshop-row-lots-button" type="button" aria-expanded={allocationsOpen} onClick={onToggleAllocations}>{allocationsOpen ? 'Скрыть партии' : 'Партии'}</button>}</td>
+			<td>{displayDate(day.date)}</td><td>{row.rowNumber}</td><td><strong>{row.productName}</strong><div className="workshop-produced-product">Произведено: {row.producedProductName ?? '—'}</div>{showAllocationButton && <button className="workshop-row-lots-button" type="button" aria-expanded={allocationsOpen} onClick={onToggleAllocations}>{allocationsOpen ? 'Скрыть партии' : 'Партии'}</button>}</td>
 			<td>{displayWeight(row.inputGross)}</td>
 			<td>{displayWeight(row.tareWeight)}</td>
 			<td>{displayWeight(row.calculated.inputNet)}</td>
@@ -510,17 +519,19 @@ function WorkshopMetric({ label, value, suffix = ' кг' }: { label: string; val
 }
 
 function WorkshopRowForm({
-	dayId, row, products, reasonRequired, busy, onCancel, onSaved,
+	dayId, row, products, producedProducts, reasonRequired, busy, onCancel, onSaved,
 }: {
 	dayId: string
 	row: DayRow | null
 	products: ProductOption[]
+	producedProducts: ProductOption[]
 	reasonRequired: boolean
 	busy: boolean
 	onCancel: () => void
 	onSaved: (day: WorkshopDayView) => void
 }) {
 	const [productId, setProductId] = useState(row ? row.productId ?? '' : products.find((item) => item.isActive)?.id ?? '')
+	const [producedProductId, setProducedProductId] = useState(row?.producedProductId ?? producedProducts.find((item) => item.isActive)?.id ?? '')
 	const [inputGross, setInputGross] = useState(row?.inputGross ?? '')
 	const [tareWeight, setTareWeight] = useState(row?.tareWeight ?? '')
 	const [injectorGross, setInjectorGross] = useState(row?.injectorGross ?? '')
@@ -547,6 +558,7 @@ function WorkshopRowForm({
 		setError('')
 		const payload = {
 			productId,
+			producedProductId,
 			...(!row ? { clientRequestId } : {}),
 			inputGross,
 			tareWeight,
@@ -577,9 +589,10 @@ function WorkshopRowForm({
 		<form className="form-card workshop-row-form" onSubmit={submit}>
 			<div className="workshop-row-form-head"><h2>{row ? `Операция №${row.rowNumber}` : 'Новая операция'}</h2><button className="btn secondary" type="button" onClick={onCancel}>Закрыть</button></div>
 			<div className="form-grid workshop-form-grid">
-				<div className="field full"><label htmlFor="workshop-row-product">Продукция</label>{row && !row.productId && <p className="field-hint">Старая запись «{row.productName}» не связана с главным справочником. Выберите товар явно, чтобы связать строку.</p>}<select id="workshop-row-product" value={productId} onChange={(event) => { setProductId(event.target.value); setInputGross(''); setTareWeight(''); setInjectorGross(''); setMassageGross('') }} required>
+				<div className="field full"><label htmlFor="workshop-row-product">Сырьё</label>{row && !row.productId && <p className="field-hint">Старая запись «{row.productName}» не связана с главным справочником. Выберите товар явно, чтобы связать строку.</p>}<select id="workshop-row-product" value={productId} onChange={(event) => { setProductId(event.target.value); setInputGross(''); setTareWeight(''); setInjectorGross(''); setMassageGross('') }} required>
 						<option value="">Выберите продукцию</option>{products.filter((item) => item.isActive || item.id === row?.productId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
 				</select></div>
+				<div className="field full"><label htmlFor="workshop-row-produced-product">Произведённая продукция</label><select id="workshop-row-produced-product" value={producedProductId} onChange={(event) => setProducedProductId(event.target.value)} required><option value="">Выберите готовую продукцию</option>{producedProducts.filter((item) => item.isActive || item.id === row?.producedProductId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
 					{selectedProduct && <>
 					<WorkshopNumberField id="workshop-input-gross" label="Грязный вход, кг" value={inputGross} optional onChange={setInputGross} />
 					<WorkshopNumberField id="workshop-tare" label="Рикша, кг" value={tareWeight} optional onChange={setTareWeight} />

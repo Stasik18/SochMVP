@@ -10,6 +10,7 @@ const EXPECTED_HEADERS = [
 	'Вход: чистый вес, кг', 'После инъектора: грязный вес, кг', 'После инъектора: чистый вес, кг',
 	'После массажёра: грязный вес, кг', 'После массажёра: чистый вес, кг',
 	'Прирост после инъектора, %', 'Убыль после массажёра, %', 'Общий прирост после массажёра, %',
+	'Произведённая продукция',
 ]
 const MAX_FILE_BYTES = 5 * 1024 * 1024
 const MAX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
@@ -19,6 +20,9 @@ export type ImportedExcelOperation = {
 	dateRaw: string
 	date: string | null
 	productName: string
+	productId: string | null
+	producedProductName: string
+	producedProductId: string | null
 	inputGross: string | null
 	tareWeight: string | null
 	inputNet: string | null
@@ -213,7 +217,11 @@ export function duplicateWorkshopOperationNumbers(operations: Array<{ rowNumber:
 	return duplicates
 }
 
-export function parseWorkshopExcel(buffer: Buffer, catalog: Array<{ id: string; name: string }>) {
+export function parseWorkshopExcel(
+	buffer: Buffer,
+	catalog: Array<{ id: string; name: string }>,
+	producedCatalog: Array<{ id: string; name: string }> = [],
+) {
 	const files = readZip(buffer)
 	const sheets = workbookSheets(files)
 	if (sheets.length !== EXPECTED_SHEETS.length || sheets.some((sheet, index) => sheet.name !== EXPECTED_SHEETS[index])) {
@@ -231,24 +239,30 @@ export function parseWorkshopExcel(buffer: Buffer, catalog: Array<{ id: string; 
 	if (calcRows.get(1)?.get(0)?.trim() !== 'Правила расчёта') throw new Error('Лист «Расчёты» не соответствует исходному шаблону')
 	const headers = rows.get(3)
 	if (!headers || headers.size !== EXPECTED_HEADERS.length || EXPECTED_HEADERS.some((header, index) => headers.get(index)?.trim() !== header)) {
-		throw new Error('Заголовки таблицы не соответствуют новому шаблону Excel из 13 столбцов')
+		throw new Error('Заголовки таблицы не соответствуют шаблону Excel из 14 столбцов')
 	}
 	const catalogByName = new Map(catalog.map((product) => [product.name.trim().toLocaleLowerCase('ru-RU'), product]))
+	const producedCatalogByName = new Map(producedCatalog.map((product) => [product.name.trim().toLocaleLowerCase('ru-RU'), product]))
 	const operations: ImportedExcelOperation[] = []
 	for (const [rowNumber, cells] of rows) {
 		if (rowNumber < 4) continue
 		const label = (cells.get(0) ?? '').trim()
-		if (![...Array(13).keys()].some((column) => (cells.get(column) ?? '').trim())) continue
+		if (![...Array(14).keys()].some((column) => (cells.get(column) ?? '').trim())) continue
 		if (/^(ИТОГО|Кол-во продукции)/i.test(label)) break
 		const dateRaw = label
 		const operationNumberRaw = (cells.get(1) ?? '').trim()
 		const productName = (cells.get(2) ?? '').trim()
+		const producedProductName = (cells.get(13) ?? '').trim()
 		const issues: string[] = []
 		const operationNumber = /^\d+$/.test(operationNumberRaw) ? Number(operationNumberRaw) : null
 		if (!dateRaw) issues.push('Не указана дата операции')
 		if (!operationNumber || !Number.isSafeInteger(operationNumber) || operationNumber < 1) issues.push('Номер операции должен быть целым положительным числом')
 		if (!productName) issues.push('Не указана продукция')
 		else if (!catalogByName.has(productName.toLocaleLowerCase('ru-RU'))) issues.push(`Продукция «${productName}» отсутствует в справочнике`)
+		if (!producedProductName) issues.push('Не указана произведённая продукция')
+		else if (!producedCatalogByName.has(producedProductName.toLocaleLowerCase('ru-RU'))) {
+			issues.push(`Произведённая продукция «${producedProductName}» отсутствует в справочнике готовой продукции`)
+		}
 		const inputGross = weight(cells.get(3) ?? '', 'Грязный вход', issues)
 		const tareWeight = weight(cells.get(4) ?? '', 'Рикша', issues)
 		const inputNetIssues: string[] = []
@@ -288,6 +302,9 @@ export function parseWorkshopExcel(buffer: Buffer, catalog: Array<{ id: string; 
 		}
 		operations.push({
 			rowNumber: operationNumber, dateRaw, date: normalizeDate(dateRaw), productName,
+			productId: catalogByName.get(productName.toLocaleLowerCase('ru-RU'))?.id ?? null,
+			producedProductName,
+			producedProductId: producedCatalogByName.get(producedProductName.toLocaleLowerCase('ru-RU'))?.id ?? null,
 			inputGross, tareWeight, inputNet, injectorGross, massageGross, injectorNet, massageNet,
 			excelInputNet, excelInjectorNet, excelMassageNet,
 			excelInjectorGrowthPercent, excelMassageLossPercent, excelTotalGrowthPercent,
@@ -305,10 +322,7 @@ export function parseWorkshopExcel(buffer: Buffer, catalog: Array<{ id: string; 
 	return {
 		date: operations.every((operation) => operation.date && operation.date === operations[0].date) ? operations[0].date : null,
 		dateRaw: operations[0].dateRaw,
-		operations: operations.map((operation) => ({
-			...operation,
-			productId: catalogByName.get(operation.productName.toLocaleLowerCase('ru-RU'))?.id ?? null,
-		})),
+		operations,
 	}
 }
 

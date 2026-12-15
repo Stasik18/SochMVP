@@ -44,8 +44,13 @@ export async function POST(request: Request) {
 			select: { id: true, name: true },
 			orderBy: { name: 'asc' },
 		})
-		const result = parseWorkshopExcel(Buffer.from(await file.arrayBuffer()), catalog)
-		return NextResponse.json({ ...result, products: catalog })
+		const producedCatalog = await prisma.product.findMany({
+			where: { isActive: true, category: 'PRODUCTS' },
+			select: { id: true, name: true },
+			orderBy: { name: 'asc' },
+		})
+		const result = parseWorkshopExcel(Buffer.from(await file.arrayBuffer()), catalog, producedCatalog)
+		return NextResponse.json({ ...result, products: catalog, producedProducts: producedCatalog })
 	} catch (error) {
 		return NextResponse.json({ error: error instanceof Error ? error.message : 'Не удалось прочитать Excel-файл' }, { status: 400 })
 	}

@@ -90,6 +90,7 @@ model Product {
   inventoryLots InventoryLot[]
   unallocatedStock UnallocatedStock?
   workshopRows WorkshopMovementRow[]
+  workshopProducedRows WorkshopMovementRow[] @relation("WorkshopProducedProduct")
   workshopLotAllocations WorkshopMovementRowLotAllocation[]
 
   @@unique([name, category])
@@ -228,6 +229,7 @@ model WorkshopMovementRow {
   id               String                  @id @default(cuid())
   dayId            String
   productId        String?
+  producedProductId String?
   legacyProductId  String?
   clientRequestId  String
   rowNumber        Int
@@ -242,6 +244,7 @@ model WorkshopMovementRow {
   updatedAt        DateTime                @updatedAt
   day              WorkshopMovementDay     @relation(fields: [dayId], references: [id], onDelete: Cascade)
   product          Product?                @relation(fields: [productId], references: [id], onDelete: Restrict)
+  producedProduct  Product?                @relation("WorkshopProducedProduct", fields: [producedProductId], references: [id], onDelete: Restrict)
   legacyProduct    WorkshopProductLegacy?  @relation(fields: [legacyProductId], references: [id], onDelete: Restrict)
   lotAllocations   WorkshopMovementRowLotAllocation[]
 
@@ -249,6 +252,7 @@ model WorkshopMovementRow {
   @@unique([dayId, clientRequestId])
   @@index([dayId, productId, rowNumber])
   @@index([productId])
+  @@index([producedProductId])
   @@index([legacyProductId])
   @@unique([id, productId])
 }

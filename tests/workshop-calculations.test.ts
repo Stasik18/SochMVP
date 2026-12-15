@@ -133,7 +133,7 @@ test('allows editors only for drafts and ADMIN for confirmed revisions', () => {
 
 test('idempotency comparison accepts the same decimals and rejects changed values', () => {
 	const stored = {
-		productId: 'korbanat', inputGross: new Prisma.Decimal('133'), tareWeight: new Prisma.Decimal('40'),
+		productId: 'korbanat', producedProductId: 'ready-product', inputGross: new Prisma.Decimal('133'), tareWeight: new Prisma.Decimal('40'),
 		injectorGross: new Prisma.Decimal('195'), inputNet: new Prisma.Decimal('93'),
 		massageGross: new Prisma.Decimal('179'), injectorNet: new Prisma.Decimal('155'), massageNet: new Prisma.Decimal('139'),
 	}
@@ -141,4 +141,5 @@ test('idempotency comparison accepts the same decimals and rejects changed value
 	assert.equal(matchesWorkshopRowRequest(stored, same), true)
 	assert.equal(matchesWorkshopRowRequest(stored, { ...same, massageGross: new Prisma.Decimal('180') }), false)
 	assert.equal(matchesWorkshopRowRequest(stored, { ...same, productId: 'different' }), false)
+	assert.equal(matchesWorkshopRowRequest(stored, { ...same, producedProductId: 'different-product' }), false)
 })

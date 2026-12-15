@@ -1,0 +1,8 @@
+-- RenameForeignKey
+ALTER TABLE "WorkshopMovementRowLotAllocation" RENAME CONSTRAINT "WorkshopMovementRowLotAllocation_unallocatedStockId_productId_f" TO "WorkshopMovementRowLotAllocation_unallocatedStockId_produc_fkey";
+
+-- RenameIndex
+ALTER INDEX "WorkshopMovementRowLotAllocation_productId_inventoryLotId_movem" RENAME TO "WorkshopMovementRowLotAllocation_productId_inventoryLotId_m_idx";
+
+-- RenameIndex
+ALTER INDEX "WorkshopMovementRowLotAllocation_productId_unallocatedStockId_m" RENAME TO "WorkshopMovementRowLotAllocation_productId_unallocatedStock_idx";

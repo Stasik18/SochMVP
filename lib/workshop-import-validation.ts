@@ -3,6 +3,8 @@ export type WorkshopImportRowValues = {
 	dateRaw: string
 	productName: string
 	productId: string
+	producedProductName: string
+	producedProductId: string
 	inputGross: string
 	tareWeight: string
 	inputNet: string
@@ -74,7 +76,7 @@ function nonnegative(value: string) {
 	return value === '' || milli(value) !== null
 }
 
-function serverIssueResolved(issue: string, row: WorkshopImportRowValues, duplicateNumbers: Set<string>, productExists: boolean, validCardDate: boolean, isTongue: boolean) {
+function serverIssueResolved(issue: string, row: WorkshopImportRowValues, duplicateNumbers: Set<string>, productExists: boolean, producedProductExists: boolean, validCardDate: boolean, isTongue: boolean) {
 	const normalizedIssue = issue.toLocaleLowerCase('ru-RU')
 	if (normalizedIssue.includes('некорректный вес')) {
 		const field = issue.match(/^«([^»]+)»/)?.[1]
@@ -107,6 +109,7 @@ function serverIssueResolved(issue: string, row: WorkshopImportRowValues, duplic
 		const numberValid = /^\d+$/.test(row.rowNumber) && Number.isSafeInteger(Number(row.rowNumber)) && Number(row.rowNumber) > 0
 		return issue.includes('повторяется') ? numberValid && !duplicateNumbers.has(row.rowNumber) : numberValid
 	}
+	if (normalizedIssue.includes('произведённая продукция')) return producedProductExists
 	if (normalizedIssue.includes('продукция')) return productExists
 	if (normalizedIssue.includes('дата операции') || normalizedIssue.includes('дата')) return validCardDate
 	return false
@@ -116,6 +119,7 @@ export function validateWorkshopImportRows(
 	rows: WorkshopImportRowValues[],
 	products: WorkshopImportProduct[],
 	date: string,
+	producedProducts: WorkshopImportProduct[] = [],
 ) {
 	const numberCounts = new Map<string, number>()
 	for (const row of rows) numberCounts.set(row.rowNumber, (numberCounts.get(row.rowNumber) ?? 0) + 1)
@@ -123,6 +127,7 @@ export function validateWorkshopImportRows(
 	return rows.map((row) => {
 		const selectedProduct = products.find((product) => product.id === row.productId)
 		const productExists = Boolean(selectedProduct)
+		const producedProductExists = Boolean(producedProducts.find((product) => product.id === row.producedProductId))
 		const isTongue = isTongueProductName(selectedProduct?.name ?? row.productName)
 		const issues: string[] = []
 		const number = Number(row.rowNumber)
@@ -132,6 +137,9 @@ export function validateWorkshopImportRows(
 			issues.push(`Номер операции ${row.rowNumber} повторяется в файле`)
 		}
 		if (!productExists) issues.push(row.productName ? `Продукция «${row.productName}» отсутствует в справочнике` : 'Не указана продукция')
+		if (!producedProductExists) issues.push(row.producedProductName
+			? `Произведённая продукция «${row.producedProductName}» отсутствует в справочнике готовой продукции`
+			: 'Не указана произведённая продукция')
 		for (const [label, value] of [
 			['Грязный вход', row.inputGross], ['Рикша', row.tareWeight],
 			['Грязный вес после инъектора', row.injectorGross], ['Грязный вес после массажёра', row.massageGross],
@@ -157,7 +165,7 @@ export function validateWorkshopImportRows(
 			}
 		}
 		for (const issue of row.serverIssues) {
-			if (!serverIssueResolved(issue, row, duplicateNumbers, productExists, isValidWorkshopDate(date), isTongue)) issues.push(issue)
+			if (!serverIssueResolved(issue, row, duplicateNumbers, productExists, producedProductExists, isValidWorkshopDate(date), isTongue)) issues.push(issue)
 		}
 		return [...new Set(issues)]
 	})

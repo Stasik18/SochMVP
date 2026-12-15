@@ -4,15 +4,17 @@ import { test } from 'node:test'
 import { assertWorkshopExcelFile, duplicateWorkshopOperationNumbers, parseWorkshopExcel } from '../lib/workshop-excel-import'
 import { validateWorkshopImportRows } from '../lib/workshop-import-validation'
 import { parseWorkshopRowInput } from '../lib/workshop-operations'
+import { exportWorkshopDayExcel } from '../lib/workshop-excel-export'
 
 const template = readFileSync('reference/Референс_движение_цеха_11-12_новая_структура.xlsx')
 const catalog = [
 	{ id: 'ham', name: 'Окорок (лопатка)' },
 	{ id: 'tongue', name: 'Язык' },
 ]
+const producedCatalog = [{ id: 'country-pork', name: 'Свинина по-деревенски' }]
 
-test('reads all 13 columns from the new reference workbook and ignores totals', () => {
-	const result = parseWorkshopExcel(template, catalog)
+test('reads all 14 columns from the reference workbook and ignores totals', () => {
+	const result = parseWorkshopExcel(template, catalog, producedCatalog)
 	assert.equal(result.operations.length, 21)
 	assert.equal(result.dateRaw, '11.12')
 	assert.equal(result.date, null)
@@ -21,7 +23,8 @@ test('reads all 13 columns from the new reference workbook and ignores totals', 
 		inputGross: '148', tareWeight: '40', inputNet: '108', injectorGross: '208', massageGross: '193',
 		injectorNet: '168', massageNet: '153', excelInputNet: '108', excelInjectorNet: '168', excelMassageNet: '153',
 		excelInjectorGrowthPercent: '55.5555555555556', excelMassageLossPercent: '8.92857142857143',
-		excelTotalGrowthPercent: '41.6666666666667', issues: [], productId: 'ham',
+		excelTotalGrowthPercent: '41.6666666666667', issues: ['Не указана произведённая продукция'], productId: 'ham',
+		producedProductName: '', producedProductId: null,
 	})
 	const tongue = result.operations.at(-1)!
 	assert.equal(tongue.productName, 'Язык')
@@ -29,15 +32,16 @@ test('reads all 13 columns from the new reference workbook and ignores totals', 
 	assert.equal(tongue.injectorGross, null)
 	assert.equal(tongue.excelMassageNet, '842')
 	assert.equal(tongue.massageNet, '842')
-	assert.deepEqual(tongue.issues, [])
+	assert.deepEqual(tongue.issues, ['Не указана произведённая продукция'])
 })
 
 test('maps preview rows into the same server-calculated values used for a DRAFT', () => {
-	const result = parseWorkshopExcel(template, catalog)
+	const result = parseWorkshopExcel(template, catalog, producedCatalog)
 	const previewRows = result.operations.map((operation) => {
 		return {
 			rowNumber: String(operation.rowNumber), dateRaw: operation.dateRaw,
 			productName: operation.productName, productId: operation.productId ?? '',
+			producedProductName: producedCatalog[0].name, producedProductId: producedCatalog[0].id,
 			inputGross: operation.inputGross ?? '', tareWeight: operation.tareWeight ?? '',
 			inputNet: operation.inputNet ?? '', injectorGross: operation.injectorGross ?? '',
 			massageGross: operation.massageGross ?? '', massageNet: operation.massageNet ?? '',
@@ -49,7 +53,7 @@ test('maps preview rows into the same server-calculated values used for a DRAFT'
 			serverIssues: operation.issues,
 		}
 	})
-	assert.ok(validateWorkshopImportRows(previewRows, catalog, '2026-12-11').every((issues) => issues.length === 0))
+	assert.ok(validateWorkshopImportRows(previewRows, catalog, '2026-12-11', producedCatalog).every((issues) => issues.length === 0))
 
 	const ordinary = result.operations[0]
 	const ordinaryDraftValues = parseWorkshopRowInput({
@@ -78,7 +82,7 @@ test('maps preview rows into the same server-calculated values used for a DRAFT'
 })
 
 test('preserves empty stage cells as null and does not turn them into zero', () => {
-	const result = parseWorkshopExcel(template, catalog)
+	const result = parseWorkshopExcel(template, catalog, producedCatalog)
 	const tongue = result.operations.find((operation) => operation.rowNumber === 19)!
 	assert.equal(tongue.inputGross, null)
 	assert.equal(tongue.tareWeight, null)
@@ -90,7 +94,7 @@ test('preserves empty stage cells as null and does not turn them into zero', () 
 })
 
 test('reports product names that are missing from the catalog', () => {
-	const result = parseWorkshopExcel(template, catalog.slice(1))
+	const result = parseWorkshopExcel(template, catalog.slice(1), producedCatalog)
 	assert.ok(result.operations[0].issues.some((issue) => issue.includes('отсутствует в справочнике')))
 })
 
@@ -110,22 +114,22 @@ test('rejects a workbook that does not match the approved sheet structure', () =
 })
 
 test('keeps server preview errors visible and blocks until the reported issue is fixed', () => {
-	const result = parseWorkshopExcel(template, catalog.slice(1))
+	const result = parseWorkshopExcel(template, catalog.slice(1), producedCatalog)
 	const imported = result.operations[0]
 	const row = {
 		rowNumber: String(imported.rowNumber), dateRaw: imported.dateRaw, productName: imported.productName,
-		productId: imported.productId ?? '', inputGross: imported.inputGross ?? '', tareWeight: imported.tareWeight ?? '',
+		productId: imported.productId ?? '', producedProductName: '', producedProductId: '', inputGross: imported.inputGross ?? '', tareWeight: imported.tareWeight ?? '',
 		inputNet: imported.inputNet ?? '', injectorGross: imported.injectorGross ?? '', massageGross: imported.massageGross ?? '', massageNet: imported.massageNet ?? '',
 		excelInputNet: imported.excelInputNet, excelInjectorNet: imported.excelInjectorNet, excelMassageNet: imported.excelMassageNet,
 		excelInjectorGrowthPercent: imported.excelInjectorGrowthPercent, excelMassageLossPercent: imported.excelMassageLossPercent,
 		excelTotalGrowthPercent: imported.excelTotalGrowthPercent,
 		serverIssues: imported.issues,
 	}
-	const issuesBefore = validateWorkshopImportRows([row], catalog.slice(1), '2026-12-10')[0]
+	const issuesBefore = validateWorkshopImportRows([row], catalog.slice(1), '2026-12-10', producedCatalog)[0]
 	assert.ok(issuesBefore.some((issue) => issue.includes('Окорок (лопатка)') && issue.includes('справочнике')))
 	assert.ok(issuesBefore.length > 0)
-	const fixed = { ...row, productName: 'Окорок (лопатка)', productId: 'ham' }
-	const issuesAfter = validateWorkshopImportRows([fixed], catalog, '2026-12-10')[0]
+	const fixed = { ...row, productName: 'Окорок (лопатка)', productId: 'ham', producedProductName: producedCatalog[0].name, producedProductId: producedCatalog[0].id }
+	const issuesAfter = validateWorkshopImportRows([fixed], catalog, '2026-12-10', producedCatalog)[0]
 	assert.equal(issuesAfter.some((issue) => issue.includes('справочнике')), false)
 	assert.equal(issuesAfter.length, 0)
 })
@@ -133,11 +137,12 @@ test('keeps server preview errors visible and blocks until the reported issue is
 test('uses the exact gross minus tare comparison in preview validation and avoids duplicate messages', () => {
 	const row = {
 		rowNumber: '1', dateRaw: '10.12', productName: 'Окорок', productId: 'ham',
+		producedProductName: 'Свинина по-деревенски', producedProductId: 'country-pork',
 		inputGross: '100', tareWeight: '20', inputNet: '80', injectorGross: '', massageGross: '', massageNet: '',
 		excelInputNet: '79', excelInjectorNet: null, excelMassageNet: null,
 		excelInjectorGrowthPercent: null, excelMassageLossPercent: null, excelTotalGrowthPercent: null, serverIssues: [],
 	}
-	const issues = validateWorkshopImportRows([row], [{ id: 'ham', name: 'Окорок' }], '2026-12-10')[0]
+	const issues = validateWorkshopImportRows([row], [{ id: 'ham', name: 'Окорок' }], '2026-12-10', producedCatalog)[0]
 	assert.deepEqual(issues, [])
 	assert.equal(row.excelInputNet, '79', 'Excel clean value is informational and is not submitted')
 })
@@ -145,9 +150,29 @@ test('uses the exact gross minus tare comparison in preview validation and avoid
 test('requires source gross input and tare even when the template contains clean weights', () => {
 	const row = {
 		rowNumber: '1', dateRaw: '10.12', productName: 'Окорок', productId: 'ham',
+		producedProductName: 'Свинина по-деревенски', producedProductId: 'country-pork',
 		inputGross: '', tareWeight: '', inputNet: '80', injectorGross: '', massageGross: '', massageNet: '85',
 		excelInputNet: '80', excelInjectorNet: '90', excelMassageNet: '85',
 		excelInjectorGrowthPercent: null, excelMassageLossPercent: null, excelTotalGrowthPercent: null, serverIssues: [],
 	}
-	assert.ok(validateWorkshopImportRows([row], [{ id: 'ham', name: 'Окорок' }], '2026-12-10')[0].some((issue) => issue.includes('грязный вход и рикшу')))
+	assert.ok(validateWorkshopImportRows([row], [{ id: 'ham', name: 'Окорок' }], '2026-12-10', producedCatalog)[0].some((issue) => issue.includes('грязный вход и рикшу')))
+})
+
+test('exports produced product in the 14th column and the generated workbook is importable', () => {
+	const day = {
+		date: '2026-12-11',
+		rows: [{
+			rowNumber: 1, productName: 'Окорок (лопатка)', producedProductName: producedCatalog[0].name,
+			inputGross: '148', tareWeight: '40', injectorGross: '208', massageGross: '193',
+			calculated: {
+				inputNet: '108', injectorNet: '168', massageNet: '153',
+				injectorGrowthPercent: '55.56', massageLossPercent: '8.93', totalGrowthPercent: '41.67',
+			},
+		}],
+	} as unknown as Parameters<typeof exportWorkshopDayExcel>[0]
+	const result = parseWorkshopExcel(exportWorkshopDayExcel(day), catalog, producedCatalog)
+	assert.equal(result.operations.length, 1)
+	assert.equal(result.operations[0].producedProductName, producedCatalog[0].name)
+	assert.equal(result.operations[0].producedProductId, producedCatalog[0].id)
+	assert.deepEqual(result.operations[0].issues, [])
 })

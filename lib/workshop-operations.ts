@@ -11,6 +11,7 @@ export const workshopDayInclude = {
 	rows: {
 		include: {
 			product: true,
+			producedProduct: true,
 			legacyProduct: true,
 			lotAllocations: {
 				include: {
@@ -88,6 +89,7 @@ export function assertWorkshopEditor(status: WorkshopMovementDayStatus, role: st
 
 export type ParsedWorkshopRow = {
 	productId: string
+	producedProductId: string | null
 	inputGross: Prisma.Decimal | null
 	tareWeight: Prisma.Decimal | null
 	injectorGross: Prisma.Decimal | null
@@ -100,10 +102,10 @@ export type ParsedWorkshopRow = {
 const decimalFields = ['inputGross', 'tareWeight', 'injectorGross', 'inputNet', 'injectorNet', 'massageGross', 'massageNet'] as const
 
 export function matchesWorkshopRowRequest(
-	existing: Pick<WorkshopMovementRow, 'productId' | (typeof decimalFields)[number]>,
+	existing: Pick<WorkshopMovementRow, 'productId' | 'producedProductId' | (typeof decimalFields)[number]>,
 	values: ParsedWorkshopRow,
 ) {
-	if (existing.productId !== values.productId) return false
+	if (existing.productId !== values.productId || existing.producedProductId !== values.producedProductId) return false
 	return decimalFields.every((field) => {
 		const actual = existing[field]
 		const requested = values[field]
@@ -127,6 +129,7 @@ export function parseWorkshopRowInput(
 ): ParsedWorkshopRow {
 	const parsed: ParsedWorkshopRow = {
 		productId: product.id,
+		producedProductId: typeof body.producedProductId === 'string' && body.producedProductId ? body.producedProductId : null,
 		inputGross: null,
 		tareWeight: null,
 		injectorGross: null,
@@ -186,7 +189,9 @@ export function workshopDaySnapshot(day: WorkshopDayRecord) {
 		id: row.id,
 		rowNumber: row.rowNumber,
 		productId: row.productId,
+		producedProductId: row.producedProductId,
 		productName: workshopRowProductName(row),
+		producedProductName: row.producedProduct?.name ?? null,
 		inputGross: row.inputGross?.toString() ?? null,
 		tareWeight: row.tareWeight?.toString() ?? null,
 		injectorGross: row.injectorGross?.toString() ?? null,
@@ -270,6 +275,8 @@ export function workshopDayView(day: WorkshopDayRecord, includeAudit = true) {
 			rowNumber: row.rowNumber,
 			productId: row.productId,
 			productName: workshopRowProductName(row),
+			producedProductId: row.producedProductId,
+			producedProductName: row.producedProduct?.name ?? null,
 			inputGross: row.inputGross?.toString() ?? null,
 			tareWeight: row.tareWeight?.toString() ?? null,
 			injectorGross: row.injectorGross?.toString() ?? null,

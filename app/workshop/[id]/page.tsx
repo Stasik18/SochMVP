@@ -23,12 +23,24 @@ export default async function WorkshopDayPage({ params }: { params: Promise<{ id
 		},
 		orderBy: { name: 'asc' },
 	})
+	const producedProducts = await prisma.product.findMany({
+		where: {
+			category: 'PRODUCTS',
+			OR: [
+				{ isActive: true },
+				{ workshopProducedRows: { some: { dayId: id } } },
+			],
+		},
+		orderBy: { name: 'asc' },
+	})
 	const activeProducts = products.filter((product) => product.isActive || dayRecord.rows.some((row) => row.productId === product.id))
+	const activeProducedProducts = producedProducts.filter((product) => product.isActive || dayRecord.rows.some((row) => row.producedProductId === product.id))
 	return (
 		<AppShell active="workshop">
 			<WorkshopDayDetail
 				initialDay={workshopDayView(dayRecord, user.role !== 'VIEWER')}
 				products={activeProducts.map(({ id: productId, name, isActive }) => ({ id: productId, name, isActive }))}
+				producedProducts={activeProducedProducts.map(({ id: productId, name, isActive }) => ({ id: productId, name, isActive }))}
 				role={user.role}
 				isAdmin={user.role === 'ADMIN'}
 			/>

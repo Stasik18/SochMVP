@@ -18,6 +18,7 @@ import {
 const rowSchema = z.object({
 	clientRequestId: z.string().uuid(),
 	productId: z.string().min(1),
+	producedProductId: z.string().min(1),
 	inputGross: z.string().optional(),
 	tareWeight: z.string().optional(),
 	injectorGross: z.string().optional(),
@@ -63,14 +64,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 				throw new WorkshopOperationError('Укажите причину изменения подтверждённой карточки', 400)
 			}
 			const idsToLock = [...new Set([...before.rows.flatMap((row) => row.productId ? [row.productId] : []), parsed.data.productId])]
-			const lockedProducts = await lockProductRows(tx, idsToLock)
-			if (lockedProducts.length !== idsToLock.length) throw new WorkshopOperationError('Не удалось заблокировать все товары сырья', 409)
+			idsToLock.push(parsed.data.producedProductId)
+			const allIdsToLock = [...new Set(idsToLock)].sort((a, b) => a.localeCompare(b))
+			const lockedProducts = await lockProductRows(tx, allIdsToLock)
+			if (lockedProducts.length !== allIdsToLock.length) throw new WorkshopOperationError('Не удалось заблокировать товары для операции', 409)
 			if (before.status === 'CONFIRMED') await releaseWorkshopDayAllocations(tx, before, user.id, parsed.data.reason!.trim())
 			const product = await tx.product.findUnique({
 				where: { id: parsed.data.productId },
 				select: { id: true, name: true, isActive: true, category: true },
 			})
 			if (!product || product.category !== 'RAW_MATERIAL' || !product.isActive) throw new WorkshopOperationError('Активное сырьё не найдено', 404)
+			const producedProduct = await tx.product.findUnique({ where: { id: parsed.data.producedProductId }, select: { category: true, isActive: true } })
+			if (producedProduct?.category !== 'PRODUCTS' || !producedProduct.isActive) throw new WorkshopOperationError('Выберите активную готовую продукцию', 400)
 			const values = parseWorkshopRowInput(parsed.data, product)
 			const rowNumber = Math.max(0, ...before.rows.map((row) => row.rowNumber)) + 1
 			await tx.workshopMovementRow.create({ data: { ...values, dayId: id, rowNumber, clientRequestId: parsed.data.clientRequestId } })

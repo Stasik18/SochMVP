@@ -1407,6 +1407,12 @@ button,
 .workshop-import-product {
 	grid-column: span 2;
 }
+.workshop-produced-product {
+	margin-top: 5px;
+	color: var(--muted);
+	font-size: 12px;
+	font-weight: 500;
+}
 .workshop-import-fields input,
 .workshop-import-fields select,
 .workshop-import-upload input {
