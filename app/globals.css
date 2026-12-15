@@ -1413,6 +1413,43 @@ button,
 	font-size: 12px;
 	font-weight: 500;
 }
+.workshop-produced-product-control {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px 8px;
+	margin-top: 5px;
+	color: var(--muted);
+	font-size: 12px;
+}
+.workshop-produced-edit-button {
+	min-height: 30px;
+	padding: 4px 9px;
+	font-size: 12px;
+}
+.workshop-produced-product-editor {
+	display: grid;
+	gap: 7px;
+	margin-top: 8px;
+}
+.workshop-produced-product-editor .field {
+	min-width: min(250px, 100%);
+}
+.workshop-produced-product-editor select {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 38px;
+}
+.workshop-produced-product-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.workshop-produced-product-actions .btn {
+	min-height: 34px;
+	padding: 5px 10px;
+	font-size: 12px;
+}
 .workshop-import-fields input,
 .workshop-import-fields select,
 .workshop-import-upload input {
