@@ -2,7 +2,6 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { AppShell } from '@/components/app-shell'
 import { WorkshopDayCreateForm } from '@/components/workshop-day-create-form'
-import { WorkshopProductManager } from '@/components/workshop-product-manager'
 import { getCurrentUser } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 
@@ -31,18 +30,10 @@ function formatDay(date: Date) {
 export default async function WorkshopDaysPage() {
 	const user = await getCurrentUser()
 	if (!user) redirect('/login')
-	const [days, products] = await Promise.all([
-		prisma.workshopMovementDay.findMany({
-			orderBy: { date: 'desc' },
-			include: { createdBy: { select: { name: true } }, _count: { select: { rows: true } } },
-		}),
-			user.role !== 'VIEWER'
-			? prisma.workshopProduct.findMany({
-				orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-				include: { _count: { select: { rows: true } } },
-			})
-			: Promise.resolve([]),
-	])
+	const days = await prisma.workshopMovementDay.findMany({
+		orderBy: { date: 'desc' },
+		include: { createdBy: { select: { name: true } }, _count: { select: { rows: true } } },
+	})
 	const canCreate = user.role !== 'VIEWER'
 
 	return (
@@ -71,7 +62,6 @@ export default async function WorkshopDaysPage() {
 					</div>
 				) : <p className="workshop-empty">Карточек пока нет. Создайте карточку за нужную дату.</p>}
 			</section>
-			{user.role !== 'VIEWER' && <WorkshopProductManager products={products} canManage={user.role === 'ADMIN'} />}
 		</AppShell>
 	)
 }

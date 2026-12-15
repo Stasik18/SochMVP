@@ -3,6 +3,7 @@ import type { PrismaClient, Unit } from '@prisma/client'
 import { formatQuantityWithUnit } from '@/lib/format'
 import { prisma } from '@/lib/prisma'
 import { getMovementBalance, lockProductRows, MovementOperationError, withMovementWriteTransaction } from '@/lib/movement-operations'
+import { decreaseStockFromLot, increaseStockToSource } from '@/lib/inventory-lots'
 
 type CancellationInput = {
 	movementId: string
@@ -25,7 +26,7 @@ export async function createMovementCancellation(input: CancellationInput, clien
 
 		const initialMovement = await tx.movement.findUnique({
 			where: { id: input.movementId },
-			select: { id: true, productId: true },
+			select: { id: true, productId: true, inventoryLotId: true, unallocatedStockId: true },
 		})
 		if (!initialMovement) throw new MovementOperationError('Операция не найдена', 404)
 
@@ -66,6 +67,19 @@ export async function createMovementCancellation(input: CancellationInput, clien
 		if (reversalType === 'EXPENSE' && original.quantity.greaterThan(balance)) {
 			throw new MovementOperationError(insufficientBalance(balance, original.product.unit), 409)
 		}
+		const allocation = reversalType === 'EXPENSE'
+			? await decreaseStockFromLot(tx, {
+				productId: original.productId,
+				inventoryLotId: original.inventoryLotId,
+				unallocated: !original.inventoryLotId,
+				quantity: original.quantity,
+			})
+			: await increaseStockToSource(tx, {
+				productId: original.productId,
+				inventoryLotId: original.inventoryLotId,
+				unallocatedStockId: original.unallocatedStockId,
+				quantity: original.quantity,
+			})
 
 		const now = new Date()
 		const reversal = await tx.movement.create({
@@ -76,6 +90,8 @@ export async function createMovementCancellation(input: CancellationInput, clien
 				quantity: original.quantity,
 				batch: original.batch,
 				expiryDate: original.expiryDate,
+				inventoryLotId: allocation.inventoryLotId,
+				unallocatedStockId: allocation.unallocatedStockId,
 				comment: 'Корректировка ошибочной операции',
 				userId: input.adminId,
 				createdAt: now,

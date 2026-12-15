@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma'
 import {
 	assertWorkshopEditor,
 	lockWorkshopDay,
-	lockWorkshopProduct,
+	lockWorkshopCatalogProduct,
 	parseWorkshopRowInput,
 	refreshWorkshopDayAfterMutation,
 	WorkshopOperationError,
@@ -38,15 +38,15 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 			}
 			const existing = before.rows.find((row) => row.id === rowId)
 			if (!existing) throw new WorkshopOperationError('Строка не найдена', 404)
-			if (!(await lockWorkshopProduct(tx, parsed.data.productId))) {
+			if (!(await lockWorkshopCatalogProduct(tx, parsed.data.productId))) {
 				throw new WorkshopOperationError('Активная продукция не найдена', 404)
 			}
-			const product = await tx.workshopProduct.findUnique({
+			const product = await tx.product.findUnique({
 				where: { id: parsed.data.productId },
-				select: { id: true, name: true, isActive: true },
+				select: { id: true, name: true, isActive: true, category: true },
 			})
-			if (!product || (!product.isActive && product.id !== existing.productId)) {
-				throw new WorkshopOperationError('Активная продукция не найдена', 404)
+			if (!product || product.category !== 'RAW_MATERIAL' || (!product.isActive && product.id !== existing.productId)) {
+				throw new WorkshopOperationError('Активное сырьё не найдено', 404)
 			}
 			const values = parseWorkshopRowInput(parsed.data, product, product.id === existing.productId ? {
 				inputNet: existing.inputNet,
@@ -54,7 +54,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 				injectorNet: existing.injectorNet,
 				massageNet: existing.massageNet,
 			} : undefined)
-			await tx.workshopMovementRow.update({ where: { id: rowId }, data: values })
+			await tx.workshopMovementRow.update({ where: { id: rowId }, data: { ...values, legacyProductId: null } })
 			return refreshWorkshopDayAfterMutation(tx, before, user.id, 'ROW_UPDATED', parsed.data.reason?.trim())
 		})
 		return NextResponse.json({ day: workshopDayView(day) })

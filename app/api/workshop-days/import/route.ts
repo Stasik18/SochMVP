@@ -6,7 +6,7 @@ import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
 import { prisma } from '@/lib/prisma'
 import {
 	lockWorkshopDay,
-	lockWorkshopProduct,
+	lockWorkshopCatalogProduct,
 	parseWorkshopRowInput,
 	refreshWorkshopDayAfterMutation,
 	WorkshopOperationError,
@@ -47,9 +47,9 @@ export async function POST(request: Request) {
 	try {
 		const result = await prisma.$transaction(async (tx) => {
 			for (const productId of productIds) {
-				if (!(await lockWorkshopProduct(tx, productId))) throw new WorkshopOperationError('Продукция не найдена или деактивирована', 409)
+				if (!(await lockWorkshopCatalogProduct(tx, productId))) throw new WorkshopOperationError('Продукция не найдена или деактивирована', 409)
 			}
-			const products = await tx.workshopProduct.findMany({ where: { id: { in: productIds }, isActive: true } })
+			const products = await tx.product.findMany({ where: { id: { in: productIds }, category: 'RAW_MATERIAL', isActive: true } })
 			const productById = new Map(products.map((product) => [product.id, product]))
 			if (products.length !== productIds.length) throw new WorkshopOperationError('Продукция не найдена или деактивирована', 409)
 			const prepared = rows.map((row) => {

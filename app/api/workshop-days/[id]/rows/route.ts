@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma'
 import {
 	assertWorkshopEditor,
 	lockWorkshopDay,
-	lockWorkshopProduct,
+	lockWorkshopCatalogProduct,
 	matchesWorkshopRowRequest,
 	parseWorkshopRowInput,
 	refreshWorkshopDayAfterMutation,
@@ -36,14 +36,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 			if (!before) throw new WorkshopOperationError('Карточка не найдена', 404)
 			const existing = before.rows.find((row) => row.clientRequestId === parsed.data.clientRequestId)
 			if (existing) {
-				if (existing.productId !== parsed.data.productId) {
+				if (existing.productId === null || existing.productId !== parsed.data.productId) {
 					throw new WorkshopOperationError('Этот ключ уже использован для другой операции', 409)
 				}
-				const product = await tx.workshopProduct.findUnique({
+				const product = await tx.product.findUnique({
 					where: { id: existing.productId },
-					select: { id: true, name: true },
+					select: { id: true, name: true, category: true },
 				})
-				if (!product) throw new WorkshopOperationError('Продукция не найдена', 404)
+				if (!product || product.category !== 'RAW_MATERIAL') throw new WorkshopOperationError('Сырьё не найдено', 404)
 				const values = parseWorkshopRowInput(parsed.data, product)
 				if (!matchesWorkshopRowRequest(existing, values)) {
 					throw new WorkshopOperationError('Этот ключ уже использован для другой операции', 409)
@@ -61,14 +61,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 			if (before.status !== 'DRAFT' && !parsed.data.reason?.trim()) {
 				throw new WorkshopOperationError('Укажите причину изменения подтверждённой карточки', 400)
 			}
-			if (!(await lockWorkshopProduct(tx, parsed.data.productId))) {
+			if (!(await lockWorkshopCatalogProduct(tx, parsed.data.productId))) {
 				throw new WorkshopOperationError('Активная продукция не найдена', 404)
 			}
-			const product = await tx.workshopProduct.findUnique({
+			const product = await tx.product.findUnique({
 				where: { id: parsed.data.productId },
-				select: { id: true, name: true, isActive: true },
+				select: { id: true, name: true, isActive: true, category: true },
 			})
-			if (!product || !product.isActive) throw new WorkshopOperationError('Активная продукция не найдена', 404)
+			if (!product || product.category !== 'RAW_MATERIAL' || !product.isActive) throw new WorkshopOperationError('Активное сырьё не найдено', 404)
 			const values = parseWorkshopRowInput(parsed.data, product)
 			const rowNumber = Math.max(0, ...before.rows.map((row) => row.rowNumber)) + 1
 			await tx.workshopMovementRow.create({ data: { ...values, dayId: id, rowNumber, clientRequestId: parsed.data.clientRequestId } })

@@ -2,12 +2,13 @@ import { Prisma } from '@prisma/client'
 import type { WorkshopMovementDayStatus, WorkshopMovementRow } from '@prisma/client'
 import { calculateWorkshopRow, calculateWorkshopTotals, type WorkshopRowInput } from '@/lib/workshop-calculations'
 import { isTongueProductName } from '@/lib/workshop-product-name'
+import { lockProductRows } from '@/lib/movement-operations'
 import { prisma } from '@/lib/prisma'
 
 export const workshopDayInclude = {
 	createdBy: { select: { id: true, name: true } },
 	confirmedBy: { select: { id: true, name: true } },
-	rows: { include: { product: true }, orderBy: { rowNumber: 'asc' } },
+	rows: { include: { product: true, legacyProduct: true }, orderBy: { rowNumber: 'asc' } },
 	audits: { include: { author: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' } },
 } satisfies Prisma.WorkshopMovementDayInclude
 
@@ -29,11 +30,12 @@ export async function lockWorkshopDay(tx: WorkshopTx, id: string) {
 	return tx.workshopMovementDay.findUnique({ where: { id }, include: workshopDayInclude })
 }
 
-export async function lockWorkshopProduct(tx: WorkshopTx, id: string) {
-	const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-		SELECT "id" FROM "WorkshopProduct" WHERE "id" = ${id} FOR UPDATE
-	`)
-	return locked.length > 0
+export async function lockWorkshopCatalogProduct(tx: WorkshopTx, id: string) {
+	return (await lockProductRows(tx, [id])).length > 0
+}
+
+export function workshopRowProductName(row: { product: { name: string } | null; legacyProduct: { name: string } | null }) {
+	return row.product?.name ?? row.legacyProduct?.name ?? 'Неизвестная продукция'
 }
 
 export async function getWorkshopDay(id: string) {
@@ -151,7 +153,7 @@ export function workshopDaySnapshot(day: WorkshopDayRecord) {
 		id: row.id,
 		rowNumber: row.rowNumber,
 		productId: row.productId,
-		productName: row.product.name,
+		productName: workshopRowProductName(row),
 		inputGross: row.inputGross?.toString() ?? null,
 		tareWeight: row.tareWeight?.toString() ?? null,
 		injectorGross: row.injectorGross?.toString() ?? null,
@@ -196,8 +198,8 @@ export async function refreshWorkshopDayAfterMutation(
 
 export function workshopDayView(day: WorkshopDayRecord, includeAudit = true) {
 	const inputs: WorkshopRowInput[] = day.rows.map((row) => ({
-		productId: row.productId,
-		productName: row.product.name,
+		productId: row.productId ?? `legacy:${row.legacyProductId}`,
+		productName: workshopRowProductName(row),
 		inputGross: row.inputGross,
 		tareWeight: row.tareWeight,
 		injectorGross: row.injectorGross,
@@ -226,7 +228,7 @@ export function workshopDayView(day: WorkshopDayRecord, includeAudit = true) {
 			id: row.id,
 			rowNumber: row.rowNumber,
 			productId: row.productId,
-			productName: row.product.name,
+			productName: workshopRowProductName(row),
 			inputGross: row.inputGross?.toString() ?? null,
 			tareWeight: row.tareWeight?.toString() ?? null,
 			injectorGross: row.injectorGross?.toString() ?? null,

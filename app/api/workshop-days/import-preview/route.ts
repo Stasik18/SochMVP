@@ -39,10 +39,10 @@ export async function POST(request: Request) {
 		const file = form.get('file')
 		if (!(file instanceof File)) return NextResponse.json({ error: 'Выберите файл Excel' }, { status: 400 })
 		assertWorkshopExcelFile(file.name, file.type, file.size)
-		const catalog = await prisma.workshopProduct.findMany({
-			where: { isActive: true },
+		const catalog = await prisma.product.findMany({
+			where: { isActive: true, category: 'RAW_MATERIAL' },
 			select: { id: true, name: true },
-			orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+			orderBy: { name: 'asc' },
 		})
 		const result = parseWorkshopExcel(Buffer.from(await file.arrayBuffer()), catalog)
 		return NextResponse.json({ ...result, products: catalog })

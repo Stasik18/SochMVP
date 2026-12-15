@@ -85,6 +85,9 @@ model Product {
   createdAt   DateTime   @default(now())
   movements   Movement[]
   deletions   ProductDeletion[]
+  inventoryLots InventoryLot[]
+  unallocatedStock UnallocatedStock?
+  workshopRows WorkshopMovementRow[]
 
   @@unique([name, category])
   @@index([category, isActive])
@@ -118,9 +121,49 @@ model Movement {
   correctionAsOriginal    MovementCorrection? @relation("CorrectionOriginal")
   correctionAsReversal    MovementCorrection? @relation("CorrectionReversal")
   correctionAsReplacement MovementCorrection? @relation("CorrectionReplacement")
+  clientRequestId String? @unique
+  inventoryLotId String?
+  unallocatedStockId String?
+  inventoryLot InventoryLot? @relation("InventoryLotMovements", fields: [inventoryLotId, productId], references: [id, productId], onDelete: Restrict)
+  unallocatedStock UnallocatedStock? @relation(fields: [unallocatedStockId, productId], references: [id, productId], onDelete: Restrict)
+  receivedInventoryLot InventoryLot? @relation("InventoryLotReceipt")
 
   @@index([createdAt])
   @@index([productId, createdAt])
+  @@index([inventoryLotId])
+  @@index([unallocatedStockId])
+  @@unique([id, productId])
+}
+
+model InventoryLot {
+  id                 String     @id @default(cuid())
+  productId          String
+  number             String
+  receiptMovementId  String     @unique
+  initialQuantity    Decimal    @db.Decimal(12, 3)
+  remainingQuantity  Decimal    @db.Decimal(12, 3)
+  expiryDate         DateTime?
+  createdAt          DateTime   @default(now())
+  product            Product    @relation(fields: [productId], references: [id], onDelete: Restrict)
+  receiptMovement    Movement   @relation("InventoryLotReceipt", fields: [receiptMovementId, productId], references: [id, productId], onDelete: Restrict)
+  movements          Movement[] @relation("InventoryLotMovements")
+
+  @@unique([id, productId])
+  @@unique([receiptMovementId, productId])
+  @@unique([productId, number])
+  @@index([productId, remainingQuantity])
+}
+
+model UnallocatedStock {
+  id        String     @id @default(cuid())
+  productId String     @unique
+  quantity  Decimal    @db.Decimal(20, 3)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  product   Product    @relation(fields: [productId], references: [id], onDelete: Restrict)
+  movements Movement[]
+
+  @@unique([id, productId])
 }
 
 model MovementCorrection {
@@ -141,16 +184,19 @@ model MovementCorrection {
   @@index([authorId, createdAt])
 }
 
-model WorkshopProduct {
-	id        String                  @id @default(cuid())
-	name      String                  @unique
-	isActive  Boolean                 @default(true)
-	sortOrder Int                     @default(0)
-	createdAt DateTime                @default(now())
-	updatedAt DateTime                @updatedAt
-	rows      WorkshopMovementRow[]
+// Archive only for legacy workshop products that could not be matched to the
+// main Product catalog during migration. It is never used as a live catalog.
+model WorkshopProductLegacy {
+  id        String                  @id
+  name      String
+  isActive  Boolean                 @default(true)
+  sortOrder Int                     @default(0)
+  createdAt DateTime                @default(now())
+  updatedAt DateTime
+  rows      WorkshopMovementRow[]
 
   @@index([isActive, sortOrder, name])
+  @@index([name])
 }
 
 model WorkshopMovementDay {
@@ -174,7 +220,8 @@ model WorkshopMovementDay {
 model WorkshopMovementRow {
   id               String                  @id @default(cuid())
   dayId            String
-  productId        String
+  productId        String?
+  legacyProductId  String?
   clientRequestId  String
   rowNumber        Int
   inputGross       Decimal?                @db.Decimal(12, 3)
@@ -187,12 +234,14 @@ model WorkshopMovementRow {
   createdAt        DateTime                @default(now())
   updatedAt        DateTime                @updatedAt
   day              WorkshopMovementDay     @relation(fields: [dayId], references: [id], onDelete: Cascade)
-	product          WorkshopProduct         @relation(fields: [productId], references: [id], onDelete: Restrict)
+  product          Product?                @relation(fields: [productId], references: [id], onDelete: Restrict)
+  legacyProduct    WorkshopProductLegacy?  @relation(fields: [legacyProductId], references: [id], onDelete: Restrict)
 
   @@unique([dayId, rowNumber])
   @@unique([dayId, clientRequestId])
   @@index([dayId, productId, rowNumber])
   @@index([productId])
+  @@index([legacyProductId])
 }
 
 model WorkshopMovementAudit {

@@ -1018,11 +1018,11 @@ button,
 	table-layout: fixed;
 }
 .stock-table.with-actions {
-	min-width: 800px;
+	min-width: 850px;
 }
 .stock-name-column { width: 40%; }
 .stock-number-column { width: 20%; }
-.stock-actions-column { width: 60px; }
+.stock-actions-column { width: 110px; }
 .stock-table.with-actions .stock-name-column { width: 34%; }
 .stock-table.with-actions .stock-number-column { width: 18%; }
 .stock-table th,
@@ -1052,9 +1052,14 @@ button,
 	white-space: nowrap;
 }
 .stock-table .product-actions {
-	width: 60px;
+	width: 110px;
 	padding-inline: 8px;
 }
+.product-admin-actions { display: flex; align-items: flex-start; justify-content: flex-end; gap: 6px; }
+.product-admin-actions > .btn,
+.product-admin-actions .product-delete > .btn { min-width: 38px; min-height: 38px; padding: 7px; }
+.product-name-editor { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+.product-name-editor input { min-width: 140px; width: min(220px, 100%); }
 .mobile-menu-button:focus-visible {
 	outline: 2px solid #64a982;
 	outline-offset: 2px;
@@ -1250,7 +1255,7 @@ button,
 		min-width: 470px;
 	}
 	.stock-table.with-actions {
-		min-width: 540px;
+		min-width: 600px;
 	}
 	.stock-table .stock-name-column {
 		width: 32%;

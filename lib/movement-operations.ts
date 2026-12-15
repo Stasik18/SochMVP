@@ -19,6 +19,55 @@ export class MovementOperationError extends Error {
 	}
 }
 
+export function matchesMovementRequest(
+	previous: {
+		type: string
+		productId: string
+		quantity: Prisma.Decimal
+		comment: string | null
+		batch: string | null
+		expiryDate: Date | null
+		inventoryLotId: string | null
+		unallocatedStockId: string | null
+	},
+	requested: {
+		type: 'INCOME' | 'EXPENSE'
+		productId: string
+		quantity: Prisma.Decimal
+		comment?: string | null
+		batch?: string | null
+		expiryDate?: string | null
+		inventoryLotId?: string | null
+		useUnallocatedStock?: boolean
+	},
+) {
+	if (previous.type !== requested.type || previous.productId !== requested.productId
+		|| !previous.quantity.equals(requested.quantity) || previous.comment !== (requested.comment?.trim() || null)) return false
+	if (requested.type === 'INCOME') {
+		const expiry = requested.expiryDate ? new Date(`${requested.expiryDate}T00:00:00.000Z`) : null
+		return previous.batch === (requested.batch?.trim() || null)
+			&& (previous.expiryDate?.getTime() ?? null) === (expiry?.getTime() ?? null)
+	}
+	if (requested.inventoryLotId) return previous.inventoryLotId === requested.inventoryLotId
+	if (requested.useUnallocatedStock || requested.batch === 'Неизвестная партия') return previous.unallocatedStockId !== null
+	if (!requested.batch) return false
+	return previous.inventoryLotId !== null && previous.batch === requested.batch.trim()
+}
+
+export async function getIdempotentMovementReplay(
+	tx: Pick<Prisma.TransactionClient, 'movement'>,
+	clientRequestId: string | undefined,
+	requested: Parameters<typeof matchesMovementRequest>[1],
+) {
+	if (!clientRequestId) return null
+	const previous = await tx.movement.findUnique({ where: { clientRequestId } })
+	if (!previous) return null
+	if (!matchesMovementRequest(previous, requested)) {
+		throw new MovementOperationError('Ключ запроса уже использован для другой операции', 409)
+	}
+	return previous
+}
+
 export async function lockProductRows(tx: Prisma.TransactionClient, productIds: string[]) {
 	const ids = [...new Set(productIds)].sort()
 	if (ids.length === 0) return []

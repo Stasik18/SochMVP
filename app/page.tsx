@@ -4,8 +4,10 @@ import { categoryLabels, formatQuantityWithUnit } from '@/lib/format'
 import Link from 'next/link'
 import { getCurrentUser } from '@/lib/auth'
 import { DeleteProductButton } from '@/components/delete-product-button'
+import { ProductNameEditButton } from '@/components/product-name-edit-button'
 import { CollapsibleStockCategory } from '@/components/collapsible-stock-category'
 import { StockFilter } from '@/components/stock-filter'
+import { Prisma } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,7 +24,11 @@ const stockFilters = [
 
 type StockFilter = (typeof stockFilters)[number]['value']
 
-export default async function StockPage({ searchParams }: { searchParams: Promise<{ filter?: string }> }) {
+export default async function StockPage({
+	searchParams,
+}: {
+	searchParams: Promise<{ filter?: string }>
+}) {
 	const params = await searchParams
 	const requestedFilter = params.filter
 	const filter: StockFilter = stockFilters.some((option) => option.value === requestedFilter)
@@ -33,7 +39,11 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
 	const products = await prisma.product.findMany({
 		where: { isActive: true },
 		orderBy: [{ category: 'asc' }, { name: 'asc' }],
-		include: { movements: { select: { type: true, quantity: true } } },
+		include: {
+			movements: { select: { type: true, quantity: true } },
+			inventoryLots: { select: { remainingQuantity: true } },
+			unallocatedStock: { select: { quantity: true } },
+		},
 	})
 	const inventory = products.map((product) => {
 		const income = product.movements
@@ -42,11 +52,11 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
 		const expense = product.movements
 			.filter((movement) => movement.type === 'EXPENSE')
 			.reduce((sum, movement) => sum + Number(movement.quantity), 0)
-		const adjustment = product.movements
-			.filter((movement) => movement.type === 'ADJUSTMENT')
-			.reduce((sum, movement) => sum + Number(movement.quantity), 0)
-
-		return { ...product, income, expense, balance: income - expense + adjustment }
+		const balance = product.inventoryLots.reduce(
+			(sum, lot) => sum.plus(lot.remainingQuantity),
+			product.unallocatedStock?.quantity ?? new Prisma.Decimal(0),
+		)
+		return { ...product, income, expense, balance: Number(balance) }
 	})
 	const filteredInventory = inventory.filter((product) => {
 		switch (filter) {
@@ -73,8 +83,12 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
 					<div className="subtitle">Сводная таблица текущих остатков по категориям.</div>
 				</div>
 				<div className="actions">
-					<Link className="btn secondary" href="/history">История</Link>
-					<Link className="btn" href="/movement">+ Новое движение</Link>
+					<Link className="btn secondary" href="/history">
+						История
+					</Link>
+					<Link className="btn" href="/movement">
+						+ Новое движение
+					</Link>
 				</div>
 			</div>
 			<StockFilter value={filter} options={stockFilters} />
@@ -88,7 +102,11 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
 						category={category}
 						label={categoryLabels[category]}
 						count={rows.length}
-						action={<Link href="/movement" className="btn secondary">Добавить движение</Link>}
+						action={
+							<Link href="/movement" className="btn secondary">
+								Добавить движение
+							</Link>
+						}
 					>
 						<div
 							className="table-wrap stock-table-wrap"
@@ -114,19 +132,43 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
 									</tr>
 								</thead>
 								<tbody>
-										{rows.map((product) => (
+									{rows.map((product) => (
 										<tr key={`product-${product.id}`}>
 											<td className="stock-product-name">
-												<strong className="stock-product-title" title={product.name}>{product.name}</strong>
+												<strong className="stock-product-title" title={product.name}>
+													{product.name}
+												</strong>
 											</td>
-											<td className="qty numeric-cell"><span className="quantity-with-unit">{formatQuantityWithUnit(product.balance, product.unit)}</span></td>
-											<td className="numeric-cell"><span className="quantity-with-unit">{formatQuantityWithUnit(product.expense, product.unit)}</span></td>
-											<td className="numeric-cell"><span className="quantity-with-unit">{formatQuantityWithUnit(product.income, product.unit)}</span></td>
-											{isAdmin && <td className="product-actions"><DeleteProductButton productId={product.id} productName={product.name} /></td>}
+											<td className="qty numeric-cell">
+												<span className="quantity-with-unit">
+													{formatQuantityWithUnit(product.balance, product.unit)}
+												</span>
+											</td>
+											<td className="numeric-cell">
+												<span className="quantity-with-unit">
+													{formatQuantityWithUnit(product.expense, product.unit)}
+												</span>
+											</td>
+											<td className="numeric-cell">
+												<span className="quantity-with-unit">
+													{formatQuantityWithUnit(product.income, product.unit)}
+												</span>
+											</td>
+											{isAdmin && (
+												<td className="product-actions">
+									<div className="product-admin-actions"><ProductNameEditButton productId={product.id} productName={product.name} />
+													<DeleteProductButton productId={product.id} productName={product.name} />
+									</div>
+												</td>
+											)}
 										</tr>
 									))}
 									{rows.length === 0 && (
-										<tr key={`empty-${category}`}><td colSpan={isAdmin ? 5 : 4} className="empty">В этой категории нет товаров с выбранным остатком.</td></tr>
+										<tr key={`empty-${category}`}>
+											<td colSpan={isAdmin ? 5 : 4} className="empty">
+												В этой категории нет товаров с выбранным остатком.
+											</td>
+										</tr>
 									)}
 								</tbody>
 							</table>

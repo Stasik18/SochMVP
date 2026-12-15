@@ -477,7 +477,7 @@ function WorkshopRowForm({
 	onCancel: () => void
 	onSaved: (day: WorkshopDayView) => void
 }) {
-	const [productId, setProductId] = useState(row?.productId ?? products.find((item) => item.isActive)?.id ?? '')
+	const [productId, setProductId] = useState(row ? row.productId ?? '' : products.find((item) => item.isActive)?.id ?? '')
 	const [inputGross, setInputGross] = useState(row?.inputGross ?? '')
 	const [tareWeight, setTareWeight] = useState(row?.tareWeight ?? '')
 	const [injectorGross, setInjectorGross] = useState(row?.injectorGross ?? '')
@@ -534,7 +534,7 @@ function WorkshopRowForm({
 		<form className="form-card workshop-row-form" onSubmit={submit}>
 			<div className="workshop-row-form-head"><h2>{row ? `Операция №${row.rowNumber}` : 'Новая операция'}</h2><button className="btn secondary" type="button" onClick={onCancel}>Закрыть</button></div>
 			<div className="form-grid workshop-form-grid">
-				<div className="field full"><label htmlFor="workshop-row-product">Продукция</label><select id="workshop-row-product" value={productId} onChange={(event) => { setProductId(event.target.value); setInputGross(''); setTareWeight(''); setInjectorGross(''); setMassageGross('') }} required>
+				<div className="field full"><label htmlFor="workshop-row-product">Продукция</label>{row && !row.productId && <p className="field-hint">Старая запись «{row.productName}» не связана с главным справочником. Выберите товар явно, чтобы связать строку.</p>}<select id="workshop-row-product" value={productId} onChange={(event) => { setProductId(event.target.value); setInputGross(''); setTareWeight(''); setInjectorGross(''); setMassageGross('') }} required>
 						<option value="">Выберите продукцию</option>{products.filter((item) => item.isActive || item.id === row?.productId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
 				</select></div>
 					{selectedProduct && <>

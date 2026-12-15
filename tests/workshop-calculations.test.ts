@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Prisma } from '@prisma/client'
 import { calculateWorkshopRow, calculateWorkshopTotals, WorkshopCalculationError } from '../lib/workshop-calculations'
-import { assertWorkshopEditor, matchesWorkshopRowRequest, parseWorkshopRowInput, WorkshopOperationError } from '../lib/workshop-operations'
-import { isTongueProductName } from '../lib/workshop-product-name'
+import { assertWorkshopEditor, matchesWorkshopRowRequest, parseWorkshopRowInput, workshopRowProductName, WorkshopOperationError } from '../lib/workshop-operations'
+import { isTongueProductName, workshopRenameChangesCalculation } from '../lib/workshop-product-name'
 
 const standard = {
 	productId: 'korbanat', productName: 'Корбанат (Филей)',
@@ -14,6 +14,17 @@ test('selects the language formula only for the catalog name Язык', () => {
 	assert.equal(isTongueProductName('Язык'), true)
 	assert.equal(isTongueProductName('Окорок'), false)
 	assert.equal(isTongueProductName('Язык свиной'), false)
+})
+
+test('renaming a catalog product cannot silently change the production calculation type', () => {
+	assert.equal(workshopRenameChangesCalculation('Язык', 'Язык свиной'), true)
+	assert.equal(workshopRenameChangesCalculation('Окорок', 'Окорок охлаждённый'), false)
+	assert.equal(workshopRenameChangesCalculation('Окорок', 'Язык'), true)
+})
+
+test('workshop rows show the current catalog name and preserve unmatched legacy names', () => {
+	assert.equal(workshopRowProductName({ product: { name: 'Окорок новый' }, legacyProduct: null }), 'Окорок новый')
+	assert.equal(workshopRowProductName({ product: null, legacyProduct: { name: 'Старая продукция' } }), 'Старая продукция')
 })
 
 test('calculates all clean weights from dirty weights and one tare using Decimal', () => {

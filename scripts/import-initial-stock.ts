@@ -167,7 +167,7 @@ async function main() {
 				if (item.createMovement) await lockProductRows(tx, [productId])
 			}
 			if (item.createMovement && productId && admin) {
-				await tx.movement.create({
+				const movement = await tx.movement.create({
 					data: {
 						type: 'INCOME',
 						source: 'INITIAL_IMPORT',
@@ -178,6 +178,12 @@ async function main() {
 						userId: admin.id,
 					},
 				})
+				const unallocated = await tx.unallocatedStock.upsert({
+					where: { productId },
+					create: { productId, quantity: item.row.quantity, updatedAt: openingDate },
+					update: { quantity: { increment: item.row.quantity } },
+				})
+				await tx.movement.update({ where: { id: movement.id }, data: { unallocatedStockId: unallocated.id } })
 			}
 		}
 		console.log(`Импорт завершён: создано товаров ${plan.filter((item) => item.createProduct).length}, движений ${movementsToCreate.length}.`)

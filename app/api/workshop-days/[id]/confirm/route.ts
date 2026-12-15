@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma'
 import { calculateWorkshopRow } from '@/lib/workshop-calculations'
 import {
 	lockWorkshopDay,
+	workshopRowProductName,
 	WorkshopOperationError,
 	workshopDayInclude,
 	workshopDaySnapshot,
@@ -25,10 +26,10 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
 			if (!before.rows.length) throw new WorkshopOperationError('Добавьте хотя бы одну операцию', 400)
 
 			for (const row of before.rows) {
-				if (!row.product) throw new WorkshopOperationError('У строки отсутствует продукция', 400)
+				if (!row.product && !row.legacyProduct) throw new WorkshopOperationError('У строки отсутствует продукция', 400)
 				calculateWorkshopRow({
-					productId: row.productId,
-					productName: row.product.name,
+					productId: row.productId ?? `legacy:${row.legacyProductId}`,
+					productName: workshopRowProductName(row),
 					inputGross: row.inputGross,
 					tareWeight: row.tareWeight,
 					injectorGross: row.injectorGross,
