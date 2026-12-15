@@ -1038,6 +1038,35 @@ button,
 	overflow-wrap: break-word;
 	word-break: normal;
 }
+.stock-product-label { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
+.stock-lot-toggle {
+	flex: 0 0 32px;
+	width: 32px;
+	min-height: 32px;
+	margin: -5px 0 -5px -5px;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--muted);
+	cursor: pointer;
+}
+.stock-lot-toggle:hover { background: var(--green-soft); color: var(--text); }
+.stock-lot-toggle:focus-visible { outline: 2px solid #64a982; outline-offset: 1px; }
+.stock-lot-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.stock-product-label .stock-product-title { min-width: 0; }
+.stock-lot-details-row > td { padding: 8px 14px 12px; background: #f8faf8; }
+.stock-lot-details-wrap { max-width: 100%; overflow-x: auto; }
+.stock-lots-table { width: 100%; min-width: 560px; border-collapse: collapse; }
+.stock-lots-table th,
+.stock-lots-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; }
+.stock-lots-table th { color: var(--muted); font-size: 11px; white-space: normal; }
+.stock-lots-table .numeric-cell,
+.stock-lots-table .numeric-heading { text-align: right; white-space: nowrap; }
+.stock-lots-table tbody tr:last-child td { border-bottom: 0; }
 .stock-product-name strong {
 	font-weight: 800;
 }
