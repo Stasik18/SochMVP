@@ -199,6 +199,7 @@ export function workshopDaySnapshot(day: WorkshopDayRecord) {
 		massageGross: row.massageGross?.toString() ?? null,
 		inputNet: row.inputNet?.toString() ?? null,
 		massageNet: row.massageNet?.toString() ?? null,
+		lotAllocationSkipped: row.lotAllocationSkipped,
 		allocations: row.lotAllocations.map((allocation) => ({
 			id: allocation.id,
 			inventoryLotId: allocation.inventoryLotId,
@@ -284,6 +285,7 @@ export function workshopDayView(day: WorkshopDayRecord, includeAudit = true) {
 			inputNet: calculation.inputNet.toString(),
 			injectorNet: calculation.injectorNet?.toString() ?? null,
 			massageNet: calculation.massageNet?.toString() ?? null,
+			lotAllocationSkipped: row.lotAllocationSkipped,
 			calculated: {
 				inputNet: calculation.inputNet.toFixed(2),
 				injectorNet: calculation.injectorNet?.toFixed(2) ?? null,

@@ -113,7 +113,15 @@ function auditDescription(audit: WorkshopDayView['audits'][number]) {
 	const changed = before.filter((row) => afterById.has(row.id) && JSON.stringify(row) !== JSON.stringify(afterById.get(row.id)))
 	const details: Array<{ label: string; value: string }> = []
 
-	if (audit.action === 'CONFIRMED') return [{ label: 'Событие', value: 'Карточка подтверждена' }]
+	if (audit.action === 'CONFIRMED') {
+		const bypassedRow = audit.reason?.match(/Операция №(\d+) подтверждена без распределения партий/)
+		return [{
+			label: 'Событие',
+			value: bypassedRow
+				? `Операция №${bypassedRow[1]} подтверждена без партий; прежние списания не менялись`
+				: 'Карточка подтверждена',
+		}]
+	}
 	if (audit.action === 'CANCELLED') return [{ label: 'Событие', value: 'Карточка отменена' }]
 	const effectiveAction = audit.action === 'CONFIRMED_EDIT'
 		? added.length ? 'ROW_ADDED' : removed.length ? 'ROW_DELETED' : 'ROW_UPDATED'
@@ -168,6 +176,7 @@ export function WorkshopDayDetail({
 	const [deleteTarget, setDeleteTarget] = useState('')
 	const [deleteReason, setDeleteReason] = useState('')
 	const [cancelReason, setCancelReason] = useState('')
+	const [confirmWithoutLotsOpen, setConfirmWithoutLotsOpen] = useState('')
 	const [deleteCardDate, setDeleteCardDate] = useState('')
 	const [busyAction, setBusyAction] = useState('')
 	const [error, setError] = useState('')
@@ -179,10 +188,12 @@ export function WorkshopDayDetail({
 	const hasLotHistory = day.rows.some((row) => row.allocations.length > 0)
 		|| day.audits.some((audit) => audit.action === 'LOT_ALLOCATION_ASSIGNED')
 	const canAssignAllocations = (row: DayRow) => Boolean(row.productId) && (
-		(day.status === 'DRAFT' && role !== 'VIEWER')
+		!row.allocations.some((allocation) => allocation.movementId)
+		&& ((day.status === 'DRAFT' && role !== 'VIEWER')
 		|| (day.status === 'REVIEW_REQUIRED' && isAdmin)
-		|| (day.status === 'CONFIRMED' && isAdmin && !hasPostedWorkshopMovements)
+		|| (day.status === 'CONFIRMED' && isAdmin && !hasPostedWorkshopMovements))
 	)
+	const canEditRow = (row: DayRow) => canEdit && !row.allocations.some((allocation) => allocation.movementId)
 
 	function applyUpdatedDay(nextDay: WorkshopDayView) {
 		setDay(nextDay)
@@ -252,6 +263,34 @@ export function WorkshopDayDetail({
 			setBusyAction('')
 		}
 	}
+
+	async function confirmRowWithoutLots(rowId: string) {
+		if (busyAction || !isAdmin || confirmWithoutLotsOpen !== rowId) return
+		setBusyAction(`confirm-without-lots-${rowId}`)
+		setError('')
+		try {
+			const response = await fetch(`/api/workshop-days/${day.id}/rows/${rowId}/confirm-without-lots`, { method: 'POST' })
+			const data = await response.json().catch(() => null)
+			if (!response.ok) {
+				setError(data?.error ?? 'Не удалось подтвердить операцию без распределения партий')
+				return
+			}
+			setConfirmWithoutLotsOpen('')
+			allocationOrigin.current = null
+			setAllocationTarget('')
+			applyUpdatedDay(data.day)
+		} catch {
+			setError('Не удалось связаться с сервером')
+		} finally {
+			setBusyAction('')
+		}
+	}
+
+	const canBypassLots = (row: DayRow) => isAdmin
+		&& (day.status === 'DRAFT' || day.status === 'REVIEW_REQUIRED')
+		&& Boolean(row.productId)
+		&& !row.lotAllocationSkipped
+		&& !row.allocations.some((allocation) => allocation.movementId)
 
 	async function cancelDay(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
@@ -375,7 +414,7 @@ export function WorkshopDayDetail({
 								<th>Убыль массажёра</th><th>Общий прирост</th>{canEdit && <th>Действия</th>}
 							</tr></thead>
 							<tbody>
-							{day.rows.map((row) => <WorkshopDataRow key={row.id} day={day} row={row} canEdit={canEdit} isAdmin={isAdmin} producedProducts={producedProducts} onProducedProductSaved={setDay} showAllocationButton={Boolean(row.productId && (row.allocations.length > 0 || canAssignAllocations(row)))} allocationsOpen={allocationTarget === row.id} onToggleAllocations={(trigger) => toggleAllocations(row.id, trigger)} editing={formTarget === row.id} deleting={deleteTarget === row.id} busy={Boolean(busyAction)} onEdit={() => { setAllocationTarget(''); setDeleteTarget(''); setFormTarget(formTarget === row.id ? null : row.id) }} onDeleteStart={() => { setAllocationTarget(''); setFormTarget(null); setDeleteTarget(deleteTarget === row.id ? '' : row.id); setDeleteReason('') }} onDelete={() => deleteRow(row.id)} deleteReason={deleteReason} setDeleteReason={setDeleteReason} deleteRequiresReason={isRevision} />)}
+							{day.rows.map((row) => <WorkshopDataRow key={row.id} day={day} row={row} canEdit={canEditRow(row)} isAdmin={isAdmin} producedProducts={producedProducts} onProducedProductSaved={setDay} showAllocationButton={Boolean(row.productId && (row.allocations.length > 0 || canAssignAllocations(row)))} allocationsOpen={allocationTarget === row.id} onToggleAllocations={(trigger) => toggleAllocations(row.id, trigger)} showBypassButton={canBypassLots(row)} bypassConfirmOpen={confirmWithoutLotsOpen === row.id} onBypass={() => setConfirmWithoutLotsOpen(row.id)} onBypassCancel={() => setConfirmWithoutLotsOpen('')} onBypassConfirm={() => confirmRowWithoutLots(row.id)} editing={formTarget === row.id} deleting={deleteTarget === row.id} busy={Boolean(busyAction)} onEdit={() => { setAllocationTarget(''); setDeleteTarget(''); setFormTarget(formTarget === row.id ? null : row.id) }} onDeleteStart={() => { setAllocationTarget(''); setFormTarget(null); setDeleteTarget(deleteTarget === row.id ? '' : row.id); setDeleteReason('') }} onDelete={() => deleteRow(row.id)} deleteReason={deleteReason} setDeleteReason={setDeleteReason} deleteRequiresReason={isRevision} />)}
 								{day.totals.map((total) => <WorkshopTotalRow key={`total-${total.productId}`} total={total} showActions={canEdit} />)}
 								<tr className="workshop-grand-total">
 									<td colSpan={5}>Всего по всем продуктам · без общего процента</td>
@@ -388,7 +427,7 @@ export function WorkshopDayDetail({
 				) : <p className="workshop-empty">В карточке пока нет операций.</p>}
 					{day.rows.length > 0 && <div className="workshop-mobile-operations">
 						{day.rows.map((row) => <article className="workshop-operation-card" data-workshop-row-anchor={row.id} key={`mobile-${row.id}`}>
-							<div className="workshop-operation-card-head"><strong>Операция №{row.rowNumber}</strong><span>{row.productName}</span><ProducedProductEditor instanceKey="mobile" dayId={day.id} row={row} canEdit={isAdmin && day.status === 'CONFIRMED'} products={producedProducts} onSaved={setDay} /></div>
+							<div className="workshop-operation-card-head"><strong>Операция №{row.rowNumber}</strong><span>{row.productName}</span>{row.lotAllocationSkipped && <span className="workshop-row-lots-skipped">Партии не распределялись</span>}<ProducedProductEditor instanceKey="mobile" dayId={day.id} row={row} canEdit={isAdmin && day.status === 'CONFIRMED'} products={producedProducts} onSaved={setDay} /></div>
 							<dl className="workshop-operation-values">
 								<WorkshopMetric label="Грязный вход" value={row.inputGross} />
 								<WorkshopMetric label="Рикша" value={row.tareWeight} />
@@ -403,14 +442,20 @@ export function WorkshopDayDetail({
 								<WorkshopMetric label="Убыль после массажёра" value={row.calculated.massageLossPercent} suffix="%" />
 								<WorkshopMetric label="Общий прирост" value={row.calculated.totalGrowthPercent} suffix="%" />
 							</dl>
-							{(canEdit || (row.productId && (row.allocations.length > 0 || canAssignAllocations(row)))) && <div className="workshop-mobile-row-actions">
+							{(canEditRow(row) || (row.productId && (row.allocations.length > 0 || canAssignAllocations(row))) || canBypassLots(row)) && <div className="workshop-mobile-row-actions">
 								{row.productId && (row.allocations.length > 0 || canAssignAllocations(row)) && <button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={(event) => toggleAllocations(row.id, event.currentTarget)}>{allocationTarget === row.id ? 'Скрыть партии' : 'Партии'}</button>}
-				{canEdit && <>
+								{canBypassLots(row) && <button className="btn danger" type="button" disabled={Boolean(busyAction)} onClick={() => setConfirmWithoutLotsOpen(row.id)}>Подтвердить без партий</button>}
+				{canEditRow(row) && <>
 									<button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => { setAllocationTarget(''); setDeleteTarget(''); setFormTarget(formTarget === row.id ? null : row.id) }}>{formTarget === row.id ? 'Закрыть' : 'Изменить'}</button>
 									<button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => { setAllocationTarget(''); setFormTarget(null); setDeleteTarget(deleteTarget === row.id ? '' : row.id); setDeleteReason('') }}>{deleteTarget === row.id ? 'Скрыть' : 'Удалить'}</button>
 				</>}
 							</div>}
-							{deleteTarget === row.id && canEdit && <div className="workshop-mobile-delete-confirm">
+							{confirmWithoutLotsOpen === row.id && canBypassLots(row) && <div className="workshop-row-bypass-confirm" role="group" aria-label={`Подтверждение операции ${row.rowNumber} без партий`}>
+								<p>Подтвердить карточку, пропустив распределение только для операции №{row.rowNumber}? Ранее проведённые списания не изменятся. Остальные новые операции должны быть распределены полностью.</p>
+								<button className="btn danger" type="button" disabled={Boolean(busyAction)} onClick={() => confirmRowWithoutLots(row.id)}>Подтвердить карточку</button>
+								<button className="btn secondary" type="button" disabled={Boolean(busyAction)} onClick={() => setConfirmWithoutLotsOpen('')}>Назад</button>
+							</div>}
+							{deleteTarget === row.id && canEditRow(row) && <div className="workshop-mobile-delete-confirm">
 								{isRevision && <div className="field"><label htmlFor={`mobile-delete-reason-${row.id}`}>Причина изменения</label><input id={`mobile-delete-reason-${row.id}`} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} maxLength={1000} required /></div>}
 								<button className="btn danger" type="button" disabled={Boolean(busyAction) || (isRevision && !deleteReason.trim())} onClick={() => deleteRow(row.id)}>Подтвердить удаление строки</button>
 							</div>}
@@ -483,12 +528,13 @@ export function WorkshopDayDetail({
 					</div>
 				</section>
 			)}
+
 		</>
 	)
 }
 
 function WorkshopDataRow({
-	day, row, canEdit, isAdmin, producedProducts, onProducedProductSaved, showAllocationButton, allocationsOpen, onToggleAllocations, editing, deleting, busy, onEdit, onDeleteStart, onDelete, deleteReason,
+	day, row, canEdit, isAdmin, producedProducts, onProducedProductSaved, showAllocationButton, allocationsOpen, onToggleAllocations, showBypassButton, bypassConfirmOpen, onBypass, onBypassCancel, onBypassConfirm, editing, deleting, busy, onEdit, onDeleteStart, onDelete, deleteReason,
 	setDeleteReason, deleteRequiresReason,
 }: {
 	day: WorkshopDayView
@@ -500,6 +546,11 @@ function WorkshopDataRow({
 	showAllocationButton: boolean
 	allocationsOpen: boolean
 	onToggleAllocations: (trigger: HTMLElement) => void
+	showBypassButton: boolean
+	bypassConfirmOpen: boolean
+	onBypass: () => void
+	onBypassCancel: () => void
+	onBypassConfirm: () => void
 	editing: boolean
 	deleting: boolean
 	busy: boolean
@@ -513,7 +564,7 @@ function WorkshopDataRow({
 	return (
 		<>
 		<tr data-workshop-row-anchor={row.id}>
-			<td>{displayDate(day.date)}</td><td>{row.rowNumber}</td><td><strong>{row.productName}</strong><ProducedProductEditor instanceKey="table" dayId={day.id} row={row} canEdit={isAdmin && day.status === 'CONFIRMED'} products={producedProducts} onSaved={onProducedProductSaved} />{showAllocationButton && <button className="workshop-row-lots-button" type="button" aria-expanded={allocationsOpen} onClick={(event) => onToggleAllocations(event.currentTarget)}>{allocationsOpen ? 'Скрыть партии' : 'Партии'}</button>}</td>
+			<td>{displayDate(day.date)}</td><td>{row.rowNumber}</td><td><strong>{row.productName}</strong>{row.lotAllocationSkipped && <span className="workshop-row-lots-skipped">Партии не распределялись</span>}<ProducedProductEditor instanceKey="table" dayId={day.id} row={row} canEdit={isAdmin && day.status === 'CONFIRMED'} products={producedProducts} onSaved={onProducedProductSaved} />{showAllocationButton && <button className="workshop-row-lots-button" type="button" aria-expanded={allocationsOpen} onClick={(event) => onToggleAllocations(event.currentTarget)}>{allocationsOpen ? 'Скрыть партии' : 'Партии'}</button>}{showBypassButton && <button className="btn danger workshop-row-bypass-button" type="button" disabled={busy} onClick={onBypass}>Подтвердить без партий</button>}{bypassConfirmOpen && <div className="workshop-row-bypass-confirm" role="group" aria-label={`Подтверждение операции ${row.rowNumber} без партий`}><p>Подтвердить карточку, пропустив распределение только для операции №{row.rowNumber}? Ранее проведённые списания не изменятся. Остальные новые операции должны быть распределены полностью.</p><button className="btn danger" type="button" disabled={busy} onClick={onBypassConfirm}>Подтвердить карточку</button><button className="btn secondary" type="button" disabled={busy} onClick={onBypassCancel}>Назад</button></div>}</td>
 			<td>{displayWeight(row.inputGross)}</td>
 			<td>{displayWeight(row.tareWeight)}</td>
 			<td>{displayWeight(row.calculated.inputNet)}</td>

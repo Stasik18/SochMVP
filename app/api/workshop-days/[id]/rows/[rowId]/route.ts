@@ -40,6 +40,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 			}
 			const existing = before.rows.find((row) => row.id === rowId)
 			if (!existing) throw new WorkshopOperationError('Строка не найдена', 404)
+			if (existing.lotAllocations.some((allocation) => allocation.movementId)) {
+				throw new WorkshopOperationError('Операцию с уже проведённым складским списанием нельзя изменить', 409)
+			}
 			const idsToLock = [...new Set([...before.rows.flatMap((row) => row.productId ? [row.productId] : []), parsed.data.productId, parsed.data.producedProductId])]
 			const lockedProducts = await lockProductRows(tx, idsToLock)
 			if (lockedProducts.length !== idsToLock.length) throw new WorkshopOperationError('Не удалось заблокировать все товары сырья', 409)
@@ -62,7 +65,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 				massageNet: existing.massageNet,
 			} : undefined)
 			await tx.workshopMovementRowLotAllocation.deleteMany({ where: { rowId } })
-			await tx.workshopMovementRow.update({ where: { id: rowId }, data: { ...values, legacyProductId: null } })
+			await tx.workshopMovementRow.update({ where: { id: rowId }, data: { ...values, legacyProductId: null, lotAllocationSkipped: false } })
 			return refreshWorkshopDayAfterMutation(tx, before, user.id, 'ROW_UPDATED', parsed.data.reason?.trim())
 		}, prisma)
 		return NextResponse.json({ day: workshopDayView(day) })
@@ -85,7 +88,11 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
 			if (before.status !== 'DRAFT' && !parsed.data.reason?.trim()) {
 				throw new WorkshopOperationError('Укажите причину изменения подтверждённой карточки', 400)
 			}
-			if (!before.rows.some((row) => row.id === rowId)) throw new WorkshopOperationError('Строка не найдена', 404)
+			const existing = before.rows.find((row) => row.id === rowId)
+			if (!existing) throw new WorkshopOperationError('Строка не найдена', 404)
+			if (existing.lotAllocations.some((allocation) => allocation.movementId)) {
+				throw new WorkshopOperationError('Операцию с уже проведённым складским списанием нельзя удалить', 409)
+			}
 			if (before.status === 'CONFIRMED') await releaseWorkshopDayAllocations(tx, before, user.id, parsed.data.reason!.trim())
 			await tx.workshopMovementRow.delete({ where: { id: rowId } })
 			return refreshWorkshopDayAfterMutation(tx, before, user.id, 'ROW_DELETED', parsed.data.reason?.trim())

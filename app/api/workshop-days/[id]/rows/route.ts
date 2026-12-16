@@ -4,7 +4,6 @@ import { getCurrentUser } from '@/lib/auth'
 import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
 import { prisma } from '@/lib/prisma'
 import { lockProductRows, withMovementWriteTransaction } from '@/lib/movement-operations'
-import { releaseWorkshopDayAllocations } from '@/lib/workshop-lot-allocations'
 import {
 	assertWorkshopEditor,
 	lockWorkshopDay,
@@ -68,7 +67,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 			const allIdsToLock = [...new Set(idsToLock)].sort((a, b) => a.localeCompare(b))
 			const lockedProducts = await lockProductRows(tx, allIdsToLock)
 			if (lockedProducts.length !== allIdsToLock.length) throw new WorkshopOperationError('Не удалось заблокировать товары для операции', 409)
-			if (before.status === 'CONFIRMED') await releaseWorkshopDayAllocations(tx, before, user.id, parsed.data.reason!.trim())
 			const product = await tx.product.findUnique({
 				where: { id: parsed.data.productId },
 				select: { id: true, name: true, isActive: true, category: true },

@@ -147,20 +147,36 @@ export async function consumeWorkshopDayAllocations(tx: WorkshopTx, day: Worksho
 		throw new WorkshopOperationError('Эту карточку нельзя повторно списать', 409)
 	}
 	const rows = day.rows
-	if (rows.some((row) => !row.productId || !row.product || row.product.category !== 'RAW_MATERIAL' || !row.product.isActive)) {
+	const rowsToConsume: typeof rows = []
+	for (const row of rows) {
+		const consumedCount = row.lotAllocations.filter((allocation) => allocation.movementId).length
+		if (row.lotAllocationSkipped) {
+			if (consumedCount || row.lotAllocations.length) {
+				throw new WorkshopOperationError(`У операции №${row.rowNumber} пропущено распределение, но найдены назначения партий`, 409)
+			}
+			continue
+		}
+		if (consumedCount) {
+			if (consumedCount !== row.lotAllocations.length) {
+				throw new WorkshopOperationError(`У операции №${row.rowNumber} частично проведено складское списание`, 409)
+			}
+			continue
+		}
+		rowsToConsume.push(row)
+	}
+	if (rowsToConsume.some((row) => !row.productId || !row.product || row.product.category !== 'RAW_MATERIAL' || !row.product.isActive)) {
 		throw new WorkshopOperationError('В карточке есть строка без активного товара категории «Сырьё»', 409)
 	}
-	const productIds = [...new Set(rows.map((row) => row.productId!))].sort((a, b) => a.localeCompare(b))
-	const locked = await lockProductRows(tx, productIds)
-	if (locked.length !== productIds.length) throw new WorkshopOperationError('Не удалось заблокировать все товары сырья', 409)
-	const currentProducts = await tx.product.findMany({ where: { id: { in: productIds } }, select: { id: true, category: true, isActive: true } })
-	if (currentProducts.length !== productIds.length || currentProducts.some((product) => product.category !== 'RAW_MATERIAL' || !product.isActive)) {
-		throw new WorkshopOperationError('Подтверждать можно только активное сырьё из складского справочника', 409)
-	}
-	for (const row of rows) {
-		if (row.lotAllocations.some((allocation) => allocation.movementId)) {
-			throw new WorkshopOperationError('Для карточки уже создавались складские списания', 409)
+	const productIds = [...new Set(rowsToConsume.map((row) => row.productId!))].sort((a, b) => a.localeCompare(b))
+	if (productIds.length) {
+		const locked = await lockProductRows(tx, productIds)
+		if (locked.length !== productIds.length) throw new WorkshopOperationError('Не удалось заблокировать все товары сырья', 409)
+		const currentProducts = await tx.product.findMany({ where: { id: { in: productIds } }, select: { id: true, category: true, isActive: true } })
+		if (currentProducts.length !== productIds.length || currentProducts.some((product) => product.category !== 'RAW_MATERIAL' || !product.isActive)) {
+			throw new WorkshopOperationError('Подтверждать можно только активное сырьё из складского справочника', 409)
 		}
+	}
+	for (const row of rowsToConsume) {
 		const allocated = workshopAllocationTotal(row)
 		if (!allocated.equals(row.inputNet)) {
 			throw new WorkshopOperationError(`Распределите чистый вход операции №${row.rowNumber} полностью по партиям сырья`, 409)
@@ -168,7 +184,7 @@ export async function consumeWorkshopDayAllocations(tx: WorkshopTx, day: Worksho
 	}
 
 	const sourceTotals = new Map<string, { productId: string; sourceId: string; kind: 'LOT' | 'UNALLOCATED'; quantity: Prisma.Decimal }>()
-	for (const row of rows) for (const allocation of row.lotAllocations) {
+	for (const row of rowsToConsume) for (const allocation of row.lotAllocations) {
 		const kind = allocation.inventoryLotId ? 'LOT' : 'UNALLOCATED'
 		const sourceId = allocation.inventoryLotId ?? allocation.unallocatedStockId!
 		const key = `${kind}:${sourceId}`
@@ -192,7 +208,7 @@ export async function consumeWorkshopDayAllocations(tx: WorkshopTx, day: Worksho
 		}
 	}
 
-	for (const row of rows) for (const allocation of row.lotAllocations) {
+	for (const row of rowsToConsume) for (const allocation of row.lotAllocations) {
 		const lot = allocation.inventoryLotId
 			? await tx.inventoryLot.findUnique({ where: { id: allocation.inventoryLotId }, select: { number: true, expiryDate: true } })
 			: null

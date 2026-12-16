@@ -240,6 +240,7 @@ model WorkshopMovementRow {
 	inputNet         Decimal                 @db.Decimal(12, 3)
   injectorNet      Decimal?                @db.Decimal(12, 3)
   massageNet       Decimal?                @db.Decimal(12, 3)
+  lotAllocationSkipped Boolean              @default(false)
   createdAt        DateTime                @default(now())
   updatedAt        DateTime                @updatedAt
   day              WorkshopMovementDay     @relation(fields: [dayId], references: [id], onDelete: Cascade)

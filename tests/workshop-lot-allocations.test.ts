@@ -131,6 +131,56 @@ test('confirmation spends exact quantities from each assigned lot and creates li
 	])
 })
 
+test('reconfirmation preserves already consumed rows and only spends newly allocated rows', async () => {
+	const db = makeConsumptionTx([
+		{ id: 'lot-old', number: '89', balance: 0 },
+		{ id: 'lot-new', number: '90', balance: 8 },
+	])
+	const day = {
+		id: 'day-1', date: new Date('2026-12-01T00:00:00Z'), status: 'REVIEW_REQUIRED',
+		rows: [
+			{
+				id: 'row-old', rowNumber: 1, productId: 'p1', product: { category: 'RAW_MATERIAL', isActive: true },
+				inputNet: decimal(5), lotAllocationSkipped: false,
+				lotAllocations: [{ id: 'old-allocation', inventoryLotId: 'lot-old', unallocatedStockId: null, quantity: decimal(5), movementId: 'already-posted' }],
+			},
+			{
+				id: 'row-new', rowNumber: 2, productId: 'p1', product: { category: 'RAW_MATERIAL', isActive: true },
+				inputNet: decimal(6), lotAllocationSkipped: false,
+				lotAllocations: [{ id: 'new-allocation', inventoryLotId: 'lot-new', unallocatedStockId: null, quantity: decimal(6), movementId: null }],
+			},
+		],
+	} as never
+
+	await consumeWorkshopDayAllocations(db.tx, day, 'user-1')
+	assert.equal(db.lots.get('lot-old')?.remainingQuantity.toString(), '0')
+	assert.equal(db.lots.get('lot-new')?.remainingQuantity.toString(), '2')
+	assert.equal(db.createdMovements.length, 1)
+	assert.equal(db.createdMovements[0].inventoryLotId, 'lot-new')
+})
+
+test('a row explicitly confirmed without lots does not alter stock or create a movement', async () => {
+	const db = makeConsumptionTx([{ id: 'lot-old', number: '89', balance: 0 }])
+	const day = {
+		id: 'day-1', date: new Date('2026-12-01T00:00:00Z'), status: 'REVIEW_REQUIRED',
+		rows: [
+			{
+				id: 'row-old', rowNumber: 1, productId: 'p1', product: { category: 'RAW_MATERIAL', isActive: true },
+				inputNet: decimal(5), lotAllocationSkipped: false,
+				lotAllocations: [{ id: 'old-allocation', inventoryLotId: 'lot-old', unallocatedStockId: null, quantity: decimal(5), movementId: 'already-posted' }],
+			},
+			{
+				id: 'row-new', rowNumber: 2, productId: 'p1', product: { category: 'RAW_MATERIAL', isActive: true },
+				inputNet: decimal(6), lotAllocationSkipped: true, lotAllocations: [],
+			},
+		],
+	} as never
+
+	await consumeWorkshopDayAllocations(db.tx, day, 'user-1')
+	assert.equal(db.lots.get('lot-old')?.remainingQuantity.toString(), '0')
+	assert.equal(db.createdMovements.length, 0)
+})
+
 test('confirmation rolls back before writes when an assigned lot no longer has enough stock', async () => {
 	const db = makeConsumptionTx([{ id: 'lot-1', number: '89', balance: 2 }])
 	await assert.rejects(consumeWorkshopDayAllocations(db.tx, workshopDay([

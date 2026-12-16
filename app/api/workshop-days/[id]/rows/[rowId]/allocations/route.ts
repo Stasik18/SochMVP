@@ -68,7 +68,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 				sourceId: allocation.inventoryLotId ?? allocation.unallocatedStockId,
 				quantity: allocation.quantity.toString(),
 			})),
-			canEdit: canAssignWorkshopLotAllocations(user.role, day.status) && !(day.status === 'CONFIRMED' && hasConsumedAllocations),
+			canEdit: canAssignWorkshopLotAllocations(user.role, day.status)
+				&& !row.lotAllocations.some((allocation) => allocation.movementId)
+				&& !(day.status === 'CONFIRMED' && hasConsumedAllocations),
 		})
 	} catch (error) {
 		return workshopErrorResponse(error)
@@ -97,6 +99,9 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
 			}
 			const row = before.rows.find((item) => item.id === rowId)
 			if (!row) throw new WorkshopOperationError('Строка не найдена', 404)
+			if (row.lotAllocations.some((allocation) => allocation.movementId)) {
+				throw new WorkshopOperationError('Распределение операции со списанием сырья изменить нельзя', 409)
+			}
 			if (!row.productId || !row.product) throw new WorkshopOperationError('Старую строку без связи с сырьём нельзя назначить партии автоматически', 409)
 			const productId = row.productId
 			if (!(await lockWorkshopCatalogProduct(tx, productId))) throw new WorkshopOperationError('Товар сырья не найден', 404)
@@ -104,6 +109,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
 			if (product?.category !== 'RAW_MATERIAL' || !product.isActive) throw new WorkshopOperationError('Назначать можно только активное сырьё', 409)
 			const allocations = parsed.data.allocations.map((allocation) => ({ ...allocation, quantity: new Prisma.Decimal(allocation.quantity) }))
 			const totals = await replaceWorkshopRowAllocations(tx, { row: { id: row.id, productId, inputNet: row.inputNet }, allocations })
+			await tx.workshopMovementRow.update({ where: { id: rowId }, data: { lotAllocationSkipped: false } })
 			const updated = await lockWorkshopDay(tx, id)
 			if (!updated) throw new WorkshopOperationError('Карточка не найдена', 404)
 			const updatedRow = updated.rows.find((item) => item.id === rowId)
