@@ -27,7 +27,6 @@ const auditLabels: Record<string, string> = {
 	CONFIRMED_EDIT: 'Изменена подтверждённая карточка',
 	CANCELLED: 'Карточка отменена',
 	LOT_ALLOCATION_ASSIGNED: 'Назначены партии сырья',
-	LOT_ALLOCATION_SKIPPED: 'Пропущено распределение партий',
 }
 
 function displayWeight(value: string | null | undefined) {
@@ -92,8 +91,15 @@ function auditWeight(value: string | null) {
 	return Number.isFinite(numeric) ? `${numeric.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} кг` : null
 }
 
+function auditLabel(audit: WorkshopDayView['audits'][number]) {
+	if (audit.action === 'LOT_ALLOCATION_ASSIGNED' && audit.reason?.startsWith('Администратор пропустил распределение партий')) {
+		return 'Пропущено распределение партий'
+	}
+	return auditLabels[audit.action] ?? 'Изменение карточки'
+}
+
 function auditDescription(audit: WorkshopDayView['audits'][number]) {
-	if (audit.action === 'LOT_ALLOCATION_SKIPPED') {
+	if (audit.action === 'LOT_ALLOCATION_ASSIGNED' && audit.reason?.startsWith('Администратор пропустил распределение партий')) {
 		const rowNumber = audit.reason?.match(/операции №(\d+)/)?.[1]
 		return [{ label: 'Событие', value: rowNumber ? `Для операции №${rowNumber} пропущено распределение партий` : 'Распределение партий пропущено для операции' }]
 	}
@@ -132,7 +138,7 @@ function auditDescription(audit: WorkshopDayView['audits'][number]) {
 		? added.length ? 'ROW_ADDED' : removed.length ? 'ROW_DELETED' : 'ROW_UPDATED'
 		: audit.action
 	const row = effectiveAction === 'ROW_ADDED' ? added[0] : effectiveAction === 'ROW_DELETED' ? removed[0] : changed[0] ?? added[0] ?? removed[0]
-	if (!row) return [{ label: 'Событие', value: auditLabels[audit.action] ?? 'Изменение карточки' }]
+	if (!row) return [{ label: 'Событие', value: auditLabel(audit) }]
 	if (effectiveAction !== 'ROW_UPDATED') {
 		details.push({ label: 'Продукция', value: row.productName }, { label: 'Номер операции', value: String(row.rowNumber) })
 		if (row.producedProductName) details.push({ label: 'Произведённая продукция', value: row.producedProductName })
@@ -191,7 +197,7 @@ export function WorkshopDayDetail({
 	const isRevision = day.status === 'CONFIRMED' || day.status === 'REVIEW_REQUIRED'
 	const hasPostedWorkshopMovements = day.rows.some((row) => row.allocations.some((allocation) => allocation.movementId))
 	const hasLotHistory = day.rows.some((row) => row.allocations.length > 0)
-		|| day.audits.some((audit) => audit.action === 'LOT_ALLOCATION_ASSIGNED' || audit.action === 'LOT_ALLOCATION_SKIPPED')
+		|| day.audits.some((audit) => audit.action === 'LOT_ALLOCATION_ASSIGNED')
 	const canAssignAllocations = (row: DayRow) => Boolean(row.productId) && (
 		!row.allocations.some((allocation) => allocation.movementId)
 		&& ((day.status === 'DRAFT' && role !== 'VIEWER')
@@ -523,7 +529,7 @@ export function WorkshopDayDetail({
 					<div className="workshop-audit-list">
 						{day.audits.map((audit) => (
 							<details className="workshop-audit-item" key={audit.id}>
-									<summary><strong>{auditLabels[audit.action] ?? 'Изменение карточки'}</strong><span>{audit.author.name} · {new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Minsk' }).format(new Date(audit.createdAt))}</span></summary>
+									<summary><strong>{auditLabel(audit)}</strong><span>{audit.author.name} · {new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Minsk' }).format(new Date(audit.createdAt))}</span></summary>
 									{audit.reason && <p className="workshop-audit-reason">Причина: {audit.reason}</p>}
 									<dl className="workshop-audit-description">
 										{auditDescription(audit).map((item, index) => <div key={`${item.label}-${index}`}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}

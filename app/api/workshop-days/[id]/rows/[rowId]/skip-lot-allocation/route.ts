@@ -40,7 +40,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
 				data: {
 					dayId: id,
 					authorId: user.id,
-					action: 'LOT_ALLOCATION_SKIPPED',
+					action: 'LOT_ALLOCATION_ASSIGNED',
 					reason: `Администратор пропустил распределение партий операции №${row.rowNumber}; складские остатки не менялись`,
 					before: { status: before.status, rows: workshopDaySnapshot(before), affectedRowId: rowId } as Prisma.InputJsonValue,
 					after: { status: after.status, rows: workshopDaySnapshot(after), affectedRowId: rowId } as Prisma.InputJsonValue,

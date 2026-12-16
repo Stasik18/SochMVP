@@ -61,7 +61,6 @@ enum WorkshopMovementAuditAction {
   CONFIRMED_EDIT
   CANCELLED
   LOT_ALLOCATION_ASSIGNED
-  LOT_ALLOCATION_SKIPPED
 }
 
 model User {
