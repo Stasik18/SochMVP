@@ -159,7 +159,7 @@ test('reconfirmation preserves already consumed rows and only spends newly alloc
 	assert.equal(db.createdMovements[0].inventoryLotId, 'lot-new')
 })
 
-test('a row explicitly confirmed without lots does not alter stock or create a movement', async () => {
+test('skipping lot allocation on multiple rows preserves posted stock and creates no movements', async () => {
 	const db = makeConsumptionTx([{ id: 'lot-old', number: '89', balance: 0 }])
 	const day = {
 		id: 'day-1', date: new Date('2026-12-01T00:00:00Z'), status: 'REVIEW_REQUIRED',
@@ -172,6 +172,10 @@ test('a row explicitly confirmed without lots does not alter stock or create a m
 			{
 				id: 'row-new', rowNumber: 2, productId: 'p1', product: { category: 'RAW_MATERIAL', isActive: true },
 				inputNet: decimal(6), lotAllocationSkipped: true, lotAllocations: [],
+			},
+			{
+				id: 'row-newer', rowNumber: 3, productId: 'p1', product: { category: 'RAW_MATERIAL', isActive: true },
+				inputNet: decimal(7), lotAllocationSkipped: true, lotAllocations: [],
 			},
 		],
 	} as never

@@ -3,13 +3,10 @@ import { Prisma } from '@prisma/client'
 import { getCurrentUser } from '@/lib/auth'
 import { noWorkshopAccess, workshopErrorResponse } from '@/lib/workshop-api'
 import { withMovementWriteTransaction } from '@/lib/movement-operations'
-import { consumeWorkshopDayAllocations } from '@/lib/workshop-lot-allocations'
-import { calculateWorkshopRow } from '@/lib/workshop-calculations'
 import { prisma } from '@/lib/prisma'
 import {
 	lockWorkshopDay,
 	WorkshopOperationError,
-	workshopRowProductName,
 	workshopDayInclude,
 	workshopDaySnapshot,
 	workshopDayView,
@@ -31,45 +28,22 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
 				throw new WorkshopOperationError('Для операции не найдено активное сырьё из складского справочника', 409)
 			}
 			if (row.lotAllocations.some((allocation) => allocation.movementId)) {
-				throw new WorkshopOperationError('По этой операции складское списание уже проведено', 409)
+				throw new WorkshopOperationError('По этой операции складское списание уже проведено; пропустить партии нельзя', 409)
 			}
-			if (row.lotAllocationSkipped) throw new WorkshopOperationError('Для этой операции распределение уже пропущено', 409)
-			if (!before.rows.length) throw new WorkshopOperationError('Добавьте хотя бы одну операцию', 400)
-			for (const item of before.rows) {
-				calculateWorkshopRow({
-					productId: item.productId ?? `legacy:${item.legacyProductId}`,
-					productName: workshopRowProductName(item),
-					inputGross: item.inputGross,
-					tareWeight: item.tareWeight,
-					injectorGross: item.injectorGross,
-					injectorNet: item.injectorNet,
-					massageGross: item.massageGross,
-					inputNet: item.inputNet,
-					massageNet: item.massageNet,
-				})
-			}
+			if (row.lotAllocationSkipped) return before
 
 			await tx.workshopMovementRowLotAllocation.deleteMany({ where: { rowId, movementId: null } })
 			await tx.workshopMovementRow.update({ where: { id: rowId }, data: { lotAllocationSkipped: true } })
-			const prepared = await lockWorkshopDay(tx, id)
-			if (!prepared) throw new WorkshopOperationError('Карточка не найдена', 404)
-			await consumeWorkshopDayAllocations(tx, prepared, user.id)
-
-			const confirmedAt = new Date()
-			await tx.workshopMovementDay.update({
-				where: { id },
-				data: { status: 'CONFIRMED', confirmedById: user.id, confirmedAt },
-			})
 			const after = await tx.workshopMovementDay.findUnique({ where: { id }, include: workshopDayInclude })
-			if (!after) throw new WorkshopOperationError('Карточка не найдена после подтверждения', 404)
+			if (!after) throw new WorkshopOperationError('Карточка не найдена после сохранения пропуска', 404)
 			await tx.workshopMovementAudit.create({
 				data: {
 					dayId: id,
 					authorId: user.id,
-					action: 'CONFIRMED',
-					reason: `Операция №${row.rowNumber} подтверждена без распределения партий; складские остатки по ней не менялись`,
-					before: { status: before.status, rows: workshopDaySnapshot(before), bypassedRowId: rowId } as Prisma.InputJsonValue,
-					after: { status: after.status, rows: workshopDaySnapshot(after), bypassedRowId: rowId } as Prisma.InputJsonValue,
+					action: 'LOT_ALLOCATION_SKIPPED',
+					reason: `Администратор пропустил распределение партий операции №${row.rowNumber}; складские остатки не менялись`,
+					before: { status: before.status, rows: workshopDaySnapshot(before), affectedRowId: rowId } as Prisma.InputJsonValue,
+					after: { status: after.status, rows: workshopDaySnapshot(after), affectedRowId: rowId } as Prisma.InputJsonValue,
 				},
 			})
 			const audited = await lockWorkshopDay(tx, id)
